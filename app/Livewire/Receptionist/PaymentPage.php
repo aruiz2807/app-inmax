@@ -16,7 +16,6 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\Rule;
-use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
 use Livewire\WithFileUploads;
@@ -27,24 +26,52 @@ class PaymentPage extends Component
     use WithFileUploads;
 
     public Appointment $appointment;
+
     public string $subtotal = '0.00';
+
     public string $user_payment = '0.00';
+
     public string $commision = '0.00';
+
     public string $total = '0.00';
+
     public string $payment_method = '';
+
     public ?string $payment_reference = null;
+
     public $payment_attachment = null;
+
     public bool $hasCouponAvailable = false;
+
     public bool $paymentSaved = false;
+
     public string $paymentSuccessMessage = '';
+
     public Collection $availableCoupons;
-    public null|int|string $selectedCouponId = null;
+
+    public array $selectedCouponIds = [];
+
     public float $couponDiscountValue = 0;
+
     public bool $canManageServices = false;
+
     public bool $canCapturePrices = false;
+
     public bool $requiresResultsConfirmation = false;
+
     public array $servicesToComplete = [];
+
     public array $servicePrices = [];
+
+    /** Services added by the receptionist that are not stored until the payment is confirmed, keyed by temporary negative id. */
+    public array $pendingServices = [];
+
+    /**
+     * Desglose financiero por servicio, calculado en calculateTotals() con la misma fórmula del appointment.
+     * Es privada a propósito: Livewire no la serializa, y confirmPayment() siempre llama a calculateTotals()
+     * justo antes de persistir. Formato: [appointment_service.id => [subtotal, coupon_discount, user_payment, commission, total]].
+     */
+    private array $serviceFinancials = [];
 
     #[Layout('layouts.app')]
     public function render()
@@ -59,7 +86,7 @@ class PaymentPage extends Component
         $this->appointment = $appointment->load(['user.policy', 'doctor.user', 'doctor.specialty', 'services.service:id,name']);
 
         if (! Auth::user()->staffDoctors()->whereKey($this->appointment->doctor_id)->exists()) {
-            throw new AuthorizationException();
+            throw new AuthorizationException;
         }
 
         $this->subtotal = $this->formatMoney($this->appointment->subtotal);
@@ -79,7 +106,8 @@ class PaymentPage extends Component
 
         if ($this->canManageServices || $this->canCapturePrices) {
             foreach ($this->appointment->services as $service) {
-                $this->servicesToComplete[$service->id] = $service->status === AppointmentStatus::COMPLETED->value;
+                $this->servicesToComplete[$service->id] = ! $this->canManageServices
+                    && $service->status === AppointmentStatus::COMPLETED->value;
                 $this->servicePrices[$service->id] = $this->defaultServicePrice($service);
             }
 
@@ -96,7 +124,7 @@ class PaymentPage extends Component
     private function defaultServicePrice(AppointmentService $service): string
     {
         if ($service->subtotal !== null) {
-            return number_format((float) $service->subtotal, 2);
+            return number_format((float) $service->subtotal, 2, '.', '');
         }
 
         if (! $service->service_id) {
@@ -105,19 +133,68 @@ class PaymentPage extends Component
 
         $price = $this->getServicePrice($service->service_id);
 
-        return $price > 0 ? number_format($price, 2) : '';
+        return $price > 0 ? number_format($price, 2, '.', '') : '';
     }
 
-    public function updated($name): void
+    public function updated($name, $value): void
     {
         if (str_starts_with($name, 'servicesToComplete.') || str_starts_with($name, 'servicePrices.')) {
+            // Al desmarcar un servicio, checkCouponAvailability() -> normalizeSelectedCouponIds()
+            // descarta los cupones que ya no tienen servicios realizados.
             $this->syncSubtotalWithServices();
+            $this->checkCouponAvailability();
+
+            if (str_starts_with($name, 'servicesToComplete.') && $value) {
+                $appointmentServiceId = (int) substr($name, strlen('servicesToComplete.'));
+                $service = $this->appointment->services->firstWhere('id', $appointmentServiceId);
+
+                if ($service?->service_id) {
+                    $this->selectFirstCouponForService((int) $service->service_id);
+                }
+            }
+
+            $this->calculateTotals();
+        } elseif (str_starts_with($name, 'selectedCouponIds')) {
+            $this->normalizeSelectedCouponIds();
             $this->calculateTotals();
         }
     }
 
     /**
-     * Persist a newly selected service as an AppointmentService marked as done.
+     * Livewire re-queries the appointment on every request, so pending (unsaved) services must be re-attached.
+     */
+    public function hydrate(): void
+    {
+        $this->attachPendingServices();
+    }
+
+    private function attachPendingServices(): void
+    {
+        if (empty($this->pendingServices)) {
+            return;
+        }
+
+        $persisted = $this->appointment->services->filter(fn ($service) => $service->exists);
+
+        $pending = collect($this->pendingServices)->map(function (array $data, $tempId) {
+            $service = (new AppointmentService)->forceFill([
+                'id' => (int) $tempId,
+                'appointment_id' => $this->appointment->id,
+                'service_id' => $data['service_id'],
+                'unregistered_service' => $data['unregistered_service'],
+                'covered' => $data['covered'],
+                'status' => AppointmentStatus::COMPLETED->value,
+            ]);
+            $service->setRelation('appointment', $this->appointment);
+
+            return $service;
+        })->values();
+
+        $this->appointment->setRelation('services', $persisted->concat($pending)->values());
+    }
+
+    /**
+     * Keep a newly selected service in memory; it is only stored once the payment is confirmed.
      */
     public function registerNewService(array $serviceData): void
     {
@@ -125,16 +202,20 @@ class PaymentPage extends Component
             return;
         }
 
-        $appointmentService = AppointmentService::create([
-            'appointment_id' => $this->appointment->id,
+        $tempId = min(array_merge([0], array_keys($this->pendingServices))) - 1;
+
+        $this->pendingServices[$tempId] = [
             'service_id' => $serviceData['id'] ?? null,
             'unregistered_service' => $serviceData['unregistered_service'] ?? null,
-            'covered' => $serviceData['included'] ? 1 : 0,
-            'status' => AppointmentStatus::COMPLETED->value,
-        ]);
+            'covered' => ! empty($serviceData['included']) ? 1 : 0,
+        ];
 
-        $this->servicesToComplete[$appointmentService->id] = true;
-        $this->servicePrices[$appointmentService->id] = $this->defaultServicePrice($appointmentService);
+        $this->attachPendingServices();
+
+        $pendingService = $this->appointment->services->firstWhere('id', $tempId);
+
+        $this->servicesToComplete[$tempId] = true;
+        $this->servicePrices[$tempId] = $this->defaultServicePrice($pendingService);
     }
 
     /**
@@ -143,8 +224,32 @@ class PaymentPage extends Component
     public function refreshAppointmentServices(): void
     {
         $this->appointment->load('services.service:id,name');
+        $this->attachPendingServices();
         $this->syncSubtotalWithServices();
         $this->calculateTotals();
+    }
+
+    /**
+     * Store the pending services and remap their temporary ids to the persisted ones.
+     */
+    private function persistPendingServices(): void
+    {
+        foreach ($this->pendingServices as $tempId => $data) {
+            $created = AppointmentService::create([
+                'appointment_id' => $this->appointment->id,
+                'service_id' => $data['service_id'],
+                'unregistered_service' => $data['unregistered_service'],
+                'covered' => $data['covered'],
+                'status' => AppointmentStatus::COMPLETED->value,
+            ]);
+
+            $this->servicesToComplete[$created->id] = $this->servicesToComplete[$tempId] ?? true;
+            $this->servicePrices[$created->id] = $this->servicePrices[$tempId] ?? '';
+            unset($this->servicesToComplete[$tempId], $this->servicePrices[$tempId]);
+        }
+
+        $this->pendingServices = [];
+        $this->appointment->load('services.service:id,name');
     }
 
     /**
@@ -227,6 +332,7 @@ class PaymentPage extends Component
     {
         if (($this->canManageServices || $this->canCapturePrices) && ! collect($this->servicesToComplete)->contains(true)) {
             $this->addError('servicesToComplete', 'Debe marcar al menos un servicio como realizado.');
+
             return;
         }
 
@@ -234,8 +340,11 @@ class PaymentPage extends Component
 
         if ($this->parseMoney($this->subtotal) <= 0 && ! $allServicesCovered) {
             $this->addError('subtotal', 'Ingrese un monto valido.');
+
             return;
         }
+
+        $this->validatePaymentFields();
 
         $this->dispatch('open-payment-modal');
     }
@@ -246,6 +355,7 @@ class PaymentPage extends Component
 
         if ($isClosingAccount && ! collect($this->servicesToComplete)->contains(true)) {
             $this->addError('servicesToComplete', 'Debe marcar al menos un servicio como realizado.');
+
             return;
         }
 
@@ -261,22 +371,26 @@ class PaymentPage extends Component
 
         if ($subtotal <= 0 && ! $allServicesCovered) {
             $this->addError('subtotal', 'Ingrese un monto valido.');
+
             return;
         }
 
         if ($isClosingAccount) {
+            $this->persistPendingServices();
             $this->persistServicesCompletion();
+        }
+
+        // Debe ir antes de persistServiceFinancials(): llena $serviceFinancials y los totales del appointment.
+        $this->calculateTotals();
+
+        if ($isClosingAccount) {
             $this->redeemPolicyServices();
         }
 
-        $this->calculateTotals();
-
-        if ($this->selectedCouponId && (float) $this->appointment->coupon_discount <= 0) {
-            $selectedBenefit = PolicyService::with('coupon')->find($this->selectedCouponId);
-
-            if ($selectedBenefit) {
+        if ((float) $this->appointment->coupon_discount <= 0) {
+            foreach ($this->selectedCouponBenefits() as $selectedBenefit) {
                 $selectedBenefit->increment('used');
-                $this->storeRedeemedCoupon($selectedBenefit->coupon_id, $selectedBenefit->coupon?->service_id);
+                $this->storeRedeemedCoupon($selectedBenefit);
             }
         }
 
@@ -290,7 +404,7 @@ class PaymentPage extends Component
 
         $updateData = [
             'subtotal' => $subtotal,
-            'coupon_discount' => $this->couponDiscountValue,
+            'coupon_discount' => 0,
             'user_payment' => $this->parseMoney($this->user_payment),
             'commission' => $this->parseMoney($this->commision),
             'total' => $this->parseMoney($this->total),
@@ -309,7 +423,10 @@ class PaymentPage extends Component
         }
 
         $this->appointment->update($updateData);
-        $this->persistServiceFinancials($subtotal);
+        $this->persistServiceFinancials();
+
+        $totalCouponDiscount = $this->appointment->services->sum('coupon_discount');
+        $this->appointment->update(['coupon_discount' => $totalCouponDiscount]);
 
         $this->dispatch('close-payment-modal');
         $this->paymentSaved = true;
@@ -331,43 +448,43 @@ class PaymentPage extends Component
         $this->reset('payment_attachment');
     }
 
-    private function storeRedeemedCoupon(?int $couponId, ?int $serviceId): void
+    /**
+     * Marca el cupón en los servicios realizados que cubre (service_id directo o pivote).
+     */
+    private function storeRedeemedCoupon($benefit): void
     {
-        if (! $couponId) {
+        if (! $benefit->coupon_id) {
             return;
         }
+
+        $serviceIds = $this->couponServiceIds($benefit);
 
         $completedServices = $this->appointment->services->filter(
             fn ($service) => $this->isServiceCompleted($service)
         );
 
-        if ($serviceId) {
-            $completedServices = $completedServices->where('service_id', $serviceId);
+        if ($serviceIds !== []) {
+            $completedServices = $completedServices->whereIn('service_id', $serviceIds);
         }
 
         foreach ($completedServices as $service) {
-            $service->update(['coupon_id' => $couponId]);
+            $service->update(['coupon_id' => $benefit->coupon_id]);
         }
     }
 
     private function validatePaymentFields(): void
     {
-        $validated = $this->validate([
+        $this->validate([
             'payment_method' => ['required', Rule::in(['CS', 'CC', 'DC', 'TR', 'SI'])],
-            'payment_reference' => ['nullable', 'string', 'max:100'],
+            'payment_reference' => ['required', 'string', 'max:100'],
             'payment_attachment' => ['nullable', 'file', 'mimes:pdf,jpg,jpeg,png', 'max:2048'],
         ], [
             'payment_method.required' => 'Seleccione un metodo de pago.',
             'payment_method.in' => 'Seleccione un metodo de pago valido.',
+            'payment_reference.required' => 'Ingrese la referencia de pago.',
             'payment_attachment.mimes' => 'El comprobante debe ser PDF, JPG o PNG.',
             'payment_attachment.max' => 'El comprobante no debe superar 2MB.',
         ]);
-
-        if (in_array($validated['payment_method'], ['CC', 'DC', 'TR'], true) && blank($validated['payment_reference'])) {
-            throw ValidationException::withMessages([
-                'payment_reference' => 'La referencia es obligatoria para este metodo de pago.',
-            ]);
-        }
     }
 
     public function checkCouponAvailability(): void
@@ -378,153 +495,303 @@ class PaymentPage extends Component
         $policy = $this->appointment->user->policy;
 
         if (! $policy) {
-            $this->selectedCouponId = null;
+            $this->selectedCouponIds = [];
+
             return;
         }
 
         $policyId = $policy->type === 'Member' ? $policy->parent_policy_id : $policy->id;
-        $serviceIds = $this->appointment->services->pluck('service_id')->toArray();
+
+        $serviceIds = $this->appointment->services
+            ->filter(fn ($service) => $this->isServiceCompleted($service))
+            ->pluck('service_id')
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
         $subtotal = $this->parseMoney($this->subtotal);
 
-        $this->availableCoupons = PolicyService::with('coupon')
+        if ($serviceIds === []) {
+            $this->selectedCouponIds = [];
+
+            return;
+        }
+
+        $this->availableCoupons = PolicyService::with('coupon.services')
             ->where('policy_id', $policyId)
             ->whereNotNull('coupon_id')
             ->whereColumn('used', '<', 'included')
+            ->orderBy('id')
             ->whereHas('coupon', function ($query) use ($serviceIds, $subtotal) {
                 $query->whereHas('doctors', function ($dq) {
                     $dq->where('doctor_id', $this->appointment->doctor_id);
                 })
-                ->where(function ($serviceQuery) use ($serviceIds) {
-                    $serviceQuery->whereNull('service_id')
-                        ->orWhereIn('service_id', $serviceIds);
-                })
-                ->where(function ($limitMinQuery) use ($subtotal) {
-                    $limitMinQuery->where('limit_min', '<=', 0)
-                        ->orWhere('limit_min', '<=', $subtotal);
-                })->where(function ($limitMaxQuery) use ($subtotal) {
-                    $limitMaxQuery->where('limit_max', '<=', 0)
-                        ->orWhere('limit_max', '>', $subtotal);
-                });
+                    ->where(function ($serviceQuery) use ($serviceIds) {
+                        $serviceQuery
+                            ->whereIn('service_id', $serviceIds)
+                            ->orWhereHas('services', function ($sq) use ($serviceIds) {
+                                $sq->whereIn('services.id', $serviceIds);
+                            })
+                            ->orWhere(function ($q) {
+                                $q->whereNull('service_id')
+                                    ->whereDoesntHave('services');
+                            });
+                    })
+                    ->where(function ($limitMinQuery) use ($subtotal) {
+                        $limitMinQuery->where('limit_min', '<=', 0)
+                            ->orWhere('limit_min', '<=', $subtotal);
+                    })
+                    ->where(function ($limitMaxQuery) use ($subtotal) {
+                        $limitMaxQuery->where('limit_max', '<=', 0)
+                            ->orWhere('limit_max', '>', $subtotal);
+                    });
             })
-            ->get();
+            ->get()
+            ->values();
 
         if ($this->availableCoupons->isNotEmpty()) {
             $this->hasCouponAvailable = true;
-
-            if ($this->selectedCouponId && ! $this->availableCoupons->contains('id', $this->selectedCouponId)) {
-                $this->selectedCouponId = null;
-            }
         } else {
-            $this->selectedCouponId = null;
+            $this->selectedCouponIds = [];
         }
+
+        $this->normalizeSelectedCouponIds();
+    }
+
+    private function selectFirstCouponForService(int $serviceId): void
+    {
+        $benefit = $this->availableCoupons->first(
+            fn ($benefit) => in_array($serviceId, $this->couponServiceIds($benefit), true)
+        );
+
+        if (! $benefit) {
+            return;
+        }
+
+        $newCovered = $this->completedCouponServiceIds($benefit);
+
+        $this->selectedCouponIds = array_values(array_filter(
+            $this->selectedCouponIds,
+            function ($selectedId) use ($newCovered) {
+                $selectedBenefit = $this->availableCoupons->firstWhere('id', (int) $selectedId);
+
+                if (! $selectedBenefit || $this->isGlobalCoupon($selectedBenefit)) {
+                    return false;
+                }
+
+                // Se conserva solo si no comparte servicios con el nuevo cupón
+                return array_intersect(
+                    $this->completedCouponServiceIds($selectedBenefit),
+                    $newCovered
+                ) === [];
+            }
+        ));
+
+        $this->selectedCouponIds[] = $benefit->id;
+        $this->normalizeSelectedCouponIds();
+    }
+
+    private function normalizeSelectedCouponIds(): void
+    {
+        $selectedIds = [];
+        $usedServiceIds = [];
+
+        foreach ($this->selectedCouponIds as $selectedId) {
+            $benefit = $this->availableCoupons->firstWhere('id', (int) $selectedId);
+
+            if (! $benefit) {
+                continue;
+            }
+
+            if ($this->isGlobalCoupon($benefit)) {
+                if ($selectedIds === []) {
+                    $selectedIds[] = $benefit->id;
+                }
+
+                break;
+            }
+
+            $covered = $this->completedCouponServiceIds($benefit);
+
+            // Ningún servicio cubierto está realizado, o ya lo usa otro cupón
+            if ($covered === [] || array_intersect($covered, $usedServiceIds) !== []) {
+                continue;
+            }
+
+            $selectedIds[] = $benefit->id;
+            $usedServiceIds = array_merge($usedServiceIds, $covered);
+        }
+
+        $this->selectedCouponIds = $selectedIds;
+    }
+
+    private function selectedCouponBenefits(): Collection
+    {
+        $selectedIds = array_map('intval', $this->selectedCouponIds);
+
+        return $this->availableCoupons
+            ->filter(function ($benefit) use ($selectedIds) {
+                if (! in_array((int) $benefit->id, $selectedIds, true)) {
+                    return false;
+                }
+
+                return $this->isGlobalCoupon($benefit)
+                    || $this->completedCouponServiceIds($benefit) !== [];
+            })
+            ->values();
+    }
+
+    public function canSelectCoupon(int $benefitId): bool
+    {
+        $benefit = $this->availableCoupons->firstWhere('id', $benefitId);
+
+        if (! $benefit || in_array($benefitId, $this->selectedCouponIds)) {
+            return (bool) $benefit;
+        }
+
+        $isGlobal = $this->isGlobalCoupon($benefit);
+        $covered = $this->completedCouponServiceIds($benefit);
+
+        if (! $isGlobal && $covered === []) {
+            return false;
+        }
+
+        foreach ($this->selectedCouponBenefits() as $selectedBenefit) {
+            if ($isGlobal || $this->isGlobalCoupon($selectedBenefit)) {
+                return false;
+            }
+
+            if (array_intersect($covered, $this->completedCouponServiceIds($selectedBenefit)) !== []) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /** IDs de servicios que cubre el beneficio (service_id directo o pivote). */
+    private function couponServiceIds($benefit): array
+    {
+        $coupon = $benefit?->coupon;
+
+        return $coupon ? $coupon->serviceIds() : [];
+    }
+
+    /** Servicios que cubre el cupón Y que están realizados en la cita. */
+    private function completedCouponServiceIds($benefit): array
+    {
+        return array_values(array_filter(
+            $this->couponServiceIds($benefit),
+            fn ($id) => $this->hasCompletedCouponService($id)
+        ));
+    }
+
+    /** Cupón sin ningún servicio asignado: aplica a todo y es exclusivo. */
+    private function isGlobalCoupon($benefit): bool
+    {
+        return $this->couponServiceIds($benefit) === [];
+    }
+
+    private function hasCompletedCouponService(int $serviceId): bool
+    {
+        return $this->appointment->services->contains(
+            fn ($service) => (int) $service->service_id === $serviceId
+                && $this->isServiceCompleted($service)
+        );
     }
 
     private function calculateTotals(): void
     {
-        // Verifica si se esta realizando una consulta MG incluida
-        $mgParam = Parameter::where('type', 'MG')->where('key', 'Consulta')->first();
-        $mgServiceId = $mgParam ? (int) $mgParam->value : null;
-
-        $isMGIncluded = false;
-        if ($mgServiceId) {
-            $isMGIncluded = $this->appointment->services->where('service_id', $mgServiceId)
-                ->where('covered', 1)
-                ->filter(fn ($service) => $this->isServiceCompleted($service))
-                ->isNotEmpty();
-        }
-
-        $costoParam = Parameter::where('type', 'MG')->where('key', 'Costo')->first();
-        if ($costoParam && $isMGIncluded) {
-            $this->subtotal = number_format($costoParam->value, 2);
-        }
-
         $this->checkCouponAvailability();
 
-        $subtotal = $this->parseMoney($this->subtotal);
-        // Services marked as "incluido" are covered by the policy, so the patient owes nothing for them.
-        $coveredAmount = $this->calculateCoveredServicesAmount();
-        $payableSubtotal = max(0, $subtotal - $coveredAmount);
+        $this->serviceFinancials = [];
+
         $doctor = $this->appointment->doctor;
 
         if (! $doctor) {
+            $totalSubtotal = 0;
+            foreach ($this->appointment->services as $service) {
+                if ($this->isServiceCompleted($service)) {
+                    $amount = $this->getCouponServiceAmount($service->service_id);
+                    $totalSubtotal += $amount;
+
+                    $this->serviceFinancials[$service->id] = [
+                        'subtotal' => $amount,
+                        'coupon_discount' => 0,
+                        'user_payment' => $amount,
+                        'commission' => 0,
+                        'total' => $amount,
+                    ];
+                }
+            }
             $this->couponDiscountValue = 0;
-            $this->user_payment = $this->formatMoney($payableSubtotal);
+            $this->user_payment = $this->formatMoney($totalSubtotal);
             $this->commision = '0.00';
-            $this->total = $this->formatMoney($subtotal);
+            $this->total = $this->formatMoney($totalSubtotal);
+
             return;
         }
 
-        $memberDiscount = round($payableSubtotal * ($doctor->discount / 100), 2);
-        $doctorCommission = $doctor->commission / 100;
+        $doctorCommissionPercent = $doctor->commission / 100;
+        $doctorDiscountPercent = $doctor->discount / 100;
+
+        $this->normalizeSelectedCouponIds();
+        $selectedBenefits = $this->selectedCouponBenefits();
+        $serviceCouponMap = $this->mapCouponsToServices($selectedBenefits);
+        $proportionalDiscounts = $this->calculateProportionalAmountCouponDiscounts($selectedBenefits);
+
+        $totalPatientPayment = 0;
+        $totalInmaxPays = 0;
+        $totalSubtotal = 0;
         $this->couponDiscountValue = 0;
-        $selectedBenefit = null;
-        $couponInmaxCoverage = 0;
 
-        if ($this->selectedCouponId && $this->availableCoupons->isNotEmpty()) {
-            $selectedBenefit = $this->availableCoupons->firstWhere('id', $this->selectedCouponId);
-
-            if ($selectedBenefit) {
-                $coupon = $selectedBenefit->coupon;
-                $couponServiceAmount = $coupon->service_id
-                    ? $this->getCouponServiceAmount($coupon->service_id)
-                    : 0;
-
-                if ($coupon->type === 'Amount') {
-                    $this->couponDiscountValue = (float) $coupon->value;
-                } elseif ($coupon->type === 'Percentage') {
-                    $couponBase = $coupon->service_id ? $couponServiceAmount : $subtotal;
-
-                    $this->couponDiscountValue = round($couponBase * ($coupon->value / 100), 2);
-                } elseif ($coupon->type === 'Service') {
-                    $this->couponDiscountValue = $couponServiceAmount;
-                }
-
-                $couponInmaxCoverage = round($coupon->inmax_coverage_percent / 100, 2);
+        foreach ($this->appointment->services as $service) {
+            if (! $this->isServiceCompleted($service)) {
+                continue;
             }
-        }
 
-        if ($isMGIncluded) {
-            $effectiveSubtotal = 0;
-        } else {
-            $effectiveSubtotal = $selectedBenefit
-                ? max(0, $payableSubtotal - $this->couponDiscountValue)
-                : max(0, $payableSubtotal - $memberDiscount);
-        }
+            $servicePrice = $this->getCouponServiceAmount($service->service_id);
+            $totalSubtotal += $servicePrice;
 
-        $commission = $effectiveSubtotal * $doctorCommission;
+            $coupon = $serviceCouponMap[$service->service_id] ?? null;
+            $couponDiscount = 0;
 
-        $this->user_payment = $this->formatMoney($effectiveSubtotal);
-
-        if ($isMGIncluded) {
-            $this->total = $this->formatMoney(200);
-            $this->commision = $this->formatMoney(0);
-        } elseif ($selectedBenefit) {
-            $providerTotal = $subtotal - $memberDiscount - $commission;
-            $this->total = $this->formatMoney($providerTotal);
-            $this->commision = $this->formatMoney($effectiveSubtotal - $providerTotal);
-
-            if ($coupon->type === 'Service') {
-                $remainingCommission = $effectiveSubtotal * $doctorCommission;
-                $inmaxCommission = round($couponServiceAmount * $couponInmaxCoverage, 2);
-
-                $this->commision = $this->formatMoney($remainingCommission + $inmaxCommission);
-                $this->total = $this->formatMoney(
-                    max(0, $effectiveSubtotal - $remainingCommission) + $inmaxCommission
-                );
-            } elseif ($couponInmaxCoverage > 0) {
-                // Coverage applies to the price of the specific service the coupon targets, not the whole subtotal
-                $couponServiceAmount = $coupon->service_id
-                    ? $this->getCouponServiceAmount($coupon->service_id)
-                    : $subtotal;
-
-                $inmaxCommission = round($couponServiceAmount * $couponInmaxCoverage, 2);
-                $this->commision = $this->formatMoney(-$inmaxCommission);
-                $this->total = $this->formatMoney($inmaxCommission);
+            if ($coupon) {
+                $benefit = $selectedBenefits->firstWhere('coupon.id', $coupon->id);
+                $benefitId = $benefit ? $benefit->id : null;
+                $patientCharge = $this->calculatePatientChargeWithCoupon($servicePrice, $coupon, $proportionalDiscounts, $service->service_id, $benefitId);
+                $inmaxPays = $this->calculateInmaxPaysWithCoupon($servicePrice, $patientCharge, $coupon, $doctorDiscountPercent);
+                $couponDiscount = $servicePrice - $patientCharge;
+                $this->couponDiscountValue += $couponDiscount;
+            } else {
+                $patientCharge = $this->calculatePatientChargeNoCoupon($servicePrice, $doctorDiscountPercent);
+                $inmaxPays = 0;
             }
-        } else {
-            $this->commision = $this->formatMoney($commission);
-            $this->total = $this->formatMoney($subtotal - $memberDiscount - $commission);
+
+            // Misma fórmula que el total del appointment, aplicada por servicio: la suma de los servicios
+            // coincide con el appointment (salvo centavos de redondeo, que persistServiceFinancials() absorbe).
+            $serviceCommission = ($patientCharge * $doctorCommissionPercent) - $inmaxPays;
+
+            $this->serviceFinancials[$service->id] = [
+                'subtotal' => $servicePrice,
+                'coupon_discount' => $couponDiscount,
+                'user_payment' => $patientCharge,
+                'commission' => $serviceCommission,
+                'total' => $patientCharge - $serviceCommission,
+            ];
+
+            $totalPatientPayment += $patientCharge;
+            $totalInmaxPays += $inmaxPays;
         }
+
+        $this->subtotal = $this->formatMoney($totalSubtotal);
+        $this->user_payment = $this->formatMoney($totalPatientPayment);
+
+        $inMaxCommission = ($totalPatientPayment * $doctorCommissionPercent) - $totalInmaxPays;
+
+        $this->commision = $this->formatMoney($inMaxCommission);
+        $this->total = $this->formatMoney($totalPatientPayment - $inMaxCommission);
     }
 
     private function parseMoney(null|string|float|int $value): float
@@ -620,83 +887,160 @@ class PaymentPage extends Component
     }
 
     /**
-     * Distribute the appointment-level financial breakdown across every completed service,
-     * proportionally to the price captured for each one.
+     * Guarda el desglose financiero de cada servicio realizado.
+     *
+     * Los valores salen de calculateTotals() (misma fórmula que el appointment), así que no se recalcula nada aquí.
+     * Cada servicio se redondea a 2 decimales y el residuo de centavos se absorbe en el último servicio
+     * para que la suma por servicio sea exactamente igual a los totales del appointment.
      */
-    private function persistServiceFinancials(float $totalSubtotal): void
+    private function persistServiceFinancials(): void
     {
         if (! $this->canManageServices && ! $this->canCapturePrices) {
             return;
         }
 
-        $totalCoupon = $this->couponDiscountValue;
-        $totalUserPayment = $this->parseMoney($this->user_payment);
-        $totalCommission = $this->parseMoney($this->commision);
-        $totalAmount = $this->parseMoney($this->total);
-        $selectedBenefit = $this->selectedCouponId
-            ? $this->availableCoupons->firstWhere('id', $this->selectedCouponId)
-            : null;
-        $serviceCoupon = $selectedBenefit?->coupon;
-        $serviceCouponId = $serviceCoupon?->type === 'Service' ? $serviceCoupon->service_id : null;
-        $serviceCouponPrice = $serviceCouponId ? $this->getCouponServiceAmount($serviceCouponId) : 0;
-        $serviceCouponCoverage = $serviceCoupon
-            ? round($serviceCouponPrice * ((float) $serviceCoupon->inmax_coverage_percent / 100), 2)
-            : 0;
-        $coveredAmount = $this->appointment->services->reduce(function ($carry, $service) use ($serviceCouponId) {
-            if (! $this->isServiceCompleted($service) || ! $service->covered || (int) $service->service_id === (int) $serviceCouponId) {
-                return $carry;
-            }
+        $rows = collect($this->serviceFinancials)->map(fn ($row) => array_map(
+            fn ($value) => round($value, 2),
+            $row
+        ));
 
-            return $carry + $this->parseMoney($this->servicePrices[$service->id] ?? 0);
-        }, 0.0);
-        $remainingSubtotal = max(0, $totalSubtotal - $serviceCouponPrice - $coveredAmount);
-        $totalAmountForShare = $totalAmount - ($serviceCouponId ? $serviceCouponCoverage : 0) - $coveredAmount;
+        if ($rows->isEmpty()) {
+            return;
+        }
+
+        $lastId = $rows->keys()->last();
+        $targets = [
+            'user_payment' => $this->parseMoney($this->user_payment),
+            'commission' => $this->parseMoney($this->commision),
+            'total' => $this->parseMoney($this->total),
+        ];
+
+        foreach ($targets as $column => $target) {
+            $diff = round($target - $rows->sum($column), 2);
+
+            if ($diff !== 0.0) {
+                $row = $rows[$lastId];
+                $row[$column] = round($row[$column] + $diff, 2);
+                $rows[$lastId] = $row;
+            }
+        }
 
         foreach ($this->appointment->services as $service) {
-            if (! $this->isServiceCompleted($service)) {
-                continue;
+            if ($rows->has($service->id)) {
+                $service->update($rows[$service->id]);
             }
-
-            $price = $this->parseMoney($this->servicePrices[$service->id] ?? 0);
-
-            if ($serviceCouponId && (int) $service->service_id === (int) $serviceCouponId) {
-                $service->update([
-                    'subtotal' => $price,
-                    'coupon_discount' => $price,
-                    'user_payment' => 0,
-                    'commission' => $serviceCouponCoverage,
-                    'total' => $serviceCouponCoverage,
-                ]);
-
-                continue;
-            }
-
-            if ($service->covered) {
-                $service->update([
-                    'subtotal' => $price,
-                    'coupon_discount' => 0,
-                    'user_payment' => 0,
-                    'commission' => 0,
-                    'total' => $price,
-                ]);
-
-                continue;
-            }
-
-            $share = $remainingSubtotal > 0 ? $price / $remainingSubtotal : 0;
-
-            $service->update([
-                'subtotal' => $price,
-                'coupon_discount' => $serviceCouponId ? 0 : round($totalCoupon * $share, 2),
-                'user_payment' => round($totalUserPayment * $share, 2),
-                'commission' => round(($serviceCouponId ? $totalCommission - $serviceCouponCoverage : $totalCommission) * $share, 2),
-                'total' => round($totalAmountForShare * $share, 2),
-            ]);
         }
     }
 
     private function formatMoney(null|string|float|int $value): string
     {
         return number_format($this->parseMoney($value), 2, '.', ',');
+    }
+
+    /** IDs de servicios que cubre un cupón (service_id directo o pivote). */
+    private function getServiceCouponServiceIds($coupon): array
+    {
+        return $coupon->serviceIds();
+    }
+
+    private function calculateProportionalAmountCouponDiscounts($selectedBenefits): array
+    {
+        $discounts = []; // Format: [$serviceId][$benefitId] = discountAmount
+
+        foreach ($selectedBenefits as $benefit) {
+            $coupon = $benefit->coupon;
+
+            if ($coupon->type !== 'Amount') {
+                continue;
+            }
+
+            $couponServiceIds = $this->getServiceCouponServiceIds($coupon);
+            if (count($couponServiceIds) <= 1) {
+                continue;
+            }
+
+            $totalPrice = 0;
+            $servicePrices = [];
+
+            foreach ($this->appointment->services as $service) {
+                if (! $this->isServiceCompleted($service) || ! in_array((int) $service->service_id, $couponServiceIds)) {
+                    continue;
+                }
+
+                $servicePrice = $this->getCouponServiceAmount($service->service_id);
+                $totalPrice += $servicePrice;
+                $servicePrices[(int) $service->service_id] = $servicePrice;
+            }
+
+            if ($totalPrice > 0) {
+                foreach ($servicePrices as $serviceId => $servicePrice) {
+                    $proportion = $servicePrice / $totalPrice;
+                    $discount = round((float) $coupon->value * $proportion, 2);
+                    $discounts[$serviceId][$benefit->id] = $discount;
+                }
+            }
+        }
+
+        return $discounts;
+    }
+
+    private function mapCouponsToServices($selectedBenefits): array
+    {
+        $couponMap = [];
+
+        foreach ($selectedBenefits as $benefit) {
+            $coupon = $benefit->coupon;
+            $couponServiceIds = $this->getServiceCouponServiceIds($coupon);
+
+            // Map coupon to all its services
+            foreach ($couponServiceIds as $serviceId) {
+                if (! isset($couponMap[$serviceId])) {
+                    $couponMap[$serviceId] = $coupon;
+                }
+            }
+        }
+
+        return $couponMap;
+    }
+
+    private function calculatePatientChargeWithCoupon(float $servicePrice, $coupon, ?array $proportionalDiscounts = null, ?int $serviceId = null, ?int $benefitId = null): float
+    {
+        $discount = 0;
+
+        if ($coupon->type === 'Amount') {
+            // Check if this is a multi-service Amount coupon with proportional discount
+            $couponServiceIds = $this->getServiceCouponServiceIds($coupon);
+            if (count($couponServiceIds) > 1 && $proportionalDiscounts !== null && $serviceId !== null && $benefitId !== null) {
+                // Use pre-calculated proportional discount
+                $discount = $proportionalDiscounts[$serviceId][$benefitId] ?? (float) $coupon->value;
+            } else {
+                // Single service or no proportional calculation
+                $discount = (float) $coupon->value;
+            }
+        } elseif ($coupon->type === 'Percentage') {
+            $discount = $servicePrice * ((float) $coupon->value / 100);
+        } elseif ($coupon->type === 'Service') {
+            $discount = $servicePrice;
+        }
+
+        return max(0, $servicePrice - $discount);
+    }
+
+    private function calculatePatientChargeNoCoupon(float $servicePrice, float $doctorDiscountPercent): float
+    {
+        return $servicePrice * (1 - $doctorDiscountPercent);
+    }
+
+    private function calculateInmaxPaysWithCoupon(float $servicePrice, float $patientCharge, $coupon, float $doctorDiscountPercent): float
+    {
+        $priceWithDiscount = $servicePrice * (1 - $doctorDiscountPercent);
+        $inmaxPaysAmount = $priceWithDiscount - $patientCharge;
+        if ($inmaxPaysAmount < 0) {
+            $inmaxPaysAmount = 0;
+        }
+
+        $inmaxCoveragePercent = (float) ($coupon->inmax_coverage_percent ?? 0) / 100;
+
+        return $inmaxPaysAmount * $inmaxCoveragePercent;
     }
 }

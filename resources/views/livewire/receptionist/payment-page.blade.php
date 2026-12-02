@@ -1,5 +1,35 @@
 <div
-    x-data="{ customServiceModal: false }"
+    x-data="{
+        customServiceModal: false,
+        leaving: false,
+        get hasUnsavedChanges() {
+            return !this.leaving && Object.keys($wire.pendingServices ?? {}).length > 0 && !$wire.paymentSaved;
+        },
+        confirmLeave() {
+            if (!this.hasUnsavedChanges) return true;
+            this.leaving = confirm('Hay cambios sin guardar. Si sales, los servicios agregados se perderán. ¿Deseas salir?');
+            return this.leaving;
+        },
+        init() {
+            this._beforeUnload = (e) => {
+                if (this.hasUnsavedChanges) {
+                    e.preventDefault();
+                    e.returnValue = '';
+                }
+            };
+            this._navigate = (e) => {
+                if (!this.confirmLeave()) {
+                    e.preventDefault();
+                }
+            };
+            window.addEventListener('beforeunload', this._beforeUnload);
+            document.addEventListener('livewire:navigate', this._navigate);
+        },
+        destroy() {
+            window.removeEventListener('beforeunload', this._beforeUnload);
+            document.removeEventListener('livewire:navigate', this._navigate);
+        }
+    }"
     @close-custom-service-modal.window="customServiceModal = false"
     x-on:payment-completed.window="
         if ($event.detail.ticketUrl) {
@@ -16,7 +46,7 @@
     </x-slot>
 
     <div class="grid grid-cols-[2rem_auto] items-center pt-4 pb-4">
-        <x-ui.icon name="arrow-left" class="w-5 h-5 cursor-pointer" x-on:click="window.history.back()" />
+        <x-ui.icon name="arrow-left" class="w-5 h-5 cursor-pointer" x-on:click="confirmLeave() && window.history.back()" />
         <x-ui.text class="text-2xl">Cierre de cuenta</x-ui.text>
     </div>
 
@@ -167,28 +197,26 @@
             @if($hasCouponAvailable)
             <div class="mt-4 mb-4">
                 <x-ui.label class="mb-2 block text-teal-900 font-semibold">Cupones disponibles</x-ui.label>
+                <p class="mb-2 text-xs text-gray-500">Puedes combinar cupones de distintos servicios; solo uno por servicio.</p>
                 
                 <div class="space-y-2">
-                    <!-- Option to not use any coupon -->
-                    <label class="flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition-colors hover:bg-gray-50 {{ empty($selectedCouponId) ? 'border-teal-500 bg-teal-50/50' : 'border-gray-200 bg-white' }}">
-                        <input type="radio" wire:model.live="selectedCouponId" name="selectedCouponId" value="" class="text-teal-600 focus:ring-teal-500">
+                    <button type="button" wire:click="$set('selectedCouponIds', [])" class="w-full text-left flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition-colors hover:bg-gray-50 {{ empty($selectedCouponIds) ? 'border-teal-500 bg-teal-50/50' : 'border-gray-200 bg-white' }}">
                         <span class="text-sm text-gray-700">No aplicar cupón</span>
-                    </label>
+                    </button>
 
-                    <!-- Available coupons list -->
                     @foreach($availableCoupons as $benefit)
-                        <label class="flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition-colors hover:bg-teal-50/30 {{ $selectedCouponId == $benefit->id ? 'border-teal-500 bg-teal-50' : 'border-teal-100 bg-white' }}">
+                        <label class="flex items-start gap-3 p-3 rounded-lg border transition-colors {{ $this->canSelectCoupon($benefit->id) ? 'cursor-pointer hover:bg-teal-50/30' : 'cursor-not-allowed opacity-50' }} {{ in_array($benefit->id, $selectedCouponIds) ? 'border-teal-500 bg-teal-50' : 'border-teal-100 bg-white' }}">
                             <div class="pt-1">
-                                <input type="radio" wire:model.live="selectedCouponId" name="selectedCouponId" value="{{ $benefit->id }}" class="text-teal-600 focus:ring-teal-500">
+                                <input type="checkbox" wire:model.live="selectedCouponIds" value="{{ $benefit->id }}" class="text-teal-600 focus:ring-teal-500" @disabled(! $this->canSelectCoupon($benefit->id))>
                             </div>
                             <div class="flex-1">
                                 <div class="flex items-center gap-2">
-                                    <x-ui.icon name="ticket" class="w-4 h-4 {{ $selectedCouponId == $benefit->id ? 'text-teal-600' : 'text-teal-400' }}" />
-                                    <p class="font-bold {{ $selectedCouponId == $benefit->id ? 'text-teal-900' : 'text-gray-900' }}">
+                                    <x-ui.icon name="ticket" class="w-4 h-4 {{ in_array($benefit->id, $selectedCouponIds) ? 'text-teal-600' : 'text-teal-400' }}" />
+                                    <p class="font-bold {{ in_array($benefit->id, $selectedCouponIds) ? 'text-teal-900' : 'text-gray-900' }}">
                                         {{ $benefit->coupon->name }}
                                     </p>
                                 </div>
-                                <p class="text-xs mt-1 {{ $selectedCouponId == $benefit->id ? 'text-teal-700' : 'text-gray-500' }}">
+                                <p class="text-xs mt-1 {{ in_array($benefit->id, $selectedCouponIds) ? 'text-teal-700' : 'text-gray-500' }}">
                                     @if($benefit->coupon->type === 'Amount')
                                         Descuento de ${{ number_format($benefit->coupon->value, 2) }}
                                     @elseif($benefit->coupon->type === 'Percentage')
@@ -208,7 +236,7 @@
             <x-ui.field class="mt-2">
                 <x-ui.label>Descuento por cupón</x-ui.label>
                 <x-ui.alerts variant="success" icon="ticket">
-                    <x-ui.alerts.heading>-{{$couponDiscountValue}}</x-ui.alerts.heading>
+                    <x-ui.alerts.heading>-${{number_format($couponDiscountValue, 2)}}</x-ui.alerts.heading>
                 </x-ui.alerts>
             </x-ui.field>
             @endif
@@ -220,7 +248,7 @@
                 </x-ui.alerts>
             </x-ui.field>
 
-            <x-ui.field class="mt-2">
+            {{--<x-ui.field class="mt-2">
                 <x-ui.label>Comision Inmax</x-ui.label>
                 <x-ui.alerts variant="info" icon="currency-dollar">
                     <x-ui.alerts.description>{{$commision}}</x-ui.alerts.description>
@@ -232,7 +260,7 @@
                 <x-ui.alerts variant="info" icon="currency-dollar">
                     <x-ui.alerts.description>{{$total}}</x-ui.alerts.description>
                 </x-ui.alerts>
-            </x-ui.field>
+            </x-ui.field>--}}
         </x-ui.card>
 
     <x-ui.card size="full" class="mx-auto mt-2">
@@ -246,6 +274,7 @@
             <x-ui.select
                 placeholder="Seleccione el metodo de pago..."
                 icon="wallet"
+                required
                 wire:model="payment_method"
             >
                 <x-ui.select.option value="CS">Efectivo</x-ui.select.option>
@@ -257,9 +286,9 @@
             <x-ui.error name="payment_method" />
         </x-ui.field>
 
-        <x-ui.field class="mt-2">
+        <x-ui.field class="mt-2" required>
             <x-ui.label>Referencia</x-ui.label>
-            <x-ui.input wire:model="payment_reference" name="payment_reference" placeholder="Referencia de pago" />
+            <x-ui.input wire:model="payment_reference" name="payment_reference" placeholder="Referencia de pago" required />
             <x-ui.error name="payment_reference" />
         </x-ui.field>
 

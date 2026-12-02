@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\AppointmentStatus;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -90,7 +91,21 @@ class AppointmentService extends Model
      */
     protected function getCoveredIconAttribute()
     {
-        return $this->isEffectivelyCovered() ? 'shield-check' : 'shield-exclamation';
+        $icon = '';
+
+        switch ($this->isEffectivelyCovered()) {
+            case 'by service':
+                $icon = 'shield-check';
+                break;
+            case 'by coupon':
+                $icon = 'ticket';
+                break;
+            case false:
+                $icon = 'shield-exclamation';
+                break;
+        }
+
+        return $icon;
     }
 
     /**
@@ -98,7 +113,21 @@ class AppointmentService extends Model
      */
     protected function getCoveredColorAttribute()
     {
-        return $this->isEffectivelyCovered() ? 'green' : 'yellow';
+        $color = '';
+
+        switch ($this->isEffectivelyCovered()) {
+            case 'by service':
+                $color = 'green';
+                break;
+            case 'by coupon':
+                $color = 'blue';
+                break;
+            case false:
+                $color = 'yellow';
+                break;
+        }
+
+        return $color;
     }
 
     /**
@@ -106,31 +135,67 @@ class AppointmentService extends Model
      */
     protected function getCoveredTextAttribute()
     {
-        return $this->isEffectivelyCovered() ? 'Incluido' : 'Adicional';
+        $text = '';
+
+        switch ($this->isEffectivelyCovered()) {
+            case 'by service':
+                $text = 'Incluido';
+                break;
+            case 'by coupon':
+                $text = 'Cupón';
+                break;
+            case false:
+                $text = 'Adicional';
+                break;
+        }
+
+        return $text;
     }
 
     /**
      * Whether the service is covered, either stored as such or via an unused "Service" coupon on the patient's policy.
+     * 
+     * For unpaid appointments: check if service has coupon_id
+     * For paid appointments: check if coupon_discount > 0
      */
-    public function isEffectivelyCovered(): bool
+    public function isEffectivelyCovered()
     {
-        if ($this->covered) {
-            return true;
+        $appointment = $this->appointment;
+        $isPaid = $appointment && $appointment->status === AppointmentStatus::COMPLETED;
+
+        if ($this->coupon_id) {
+            if ($isPaid) {
+                return $this->coupon_discount > 0 ? 'by coupon' : false;
+            }
+            return 'by coupon';
         }
 
-        if (! $this->service_id) {
+        // Sin coupon_id asignado: buscar cupón disponible vía la pivote coupon_service
+        if (! $isPaid && $this->hasAvailableCouponViaPivot()) {
+            return 'by coupon';
+        }
+
+        return false;
+    }
+
+    protected function hasAvailableCouponViaPivot(): bool
+    {
+        $policyId = $this->appointment?->user?->policy?->id;
+
+        if (! $policyId) {
             return false;
         }
 
-        $policy = $this->appointment?->user?->policy;
-
-        if (! $policy) {
-            return false;
-        }
-
-        $policyId = $policy->type === 'Member' ? $policy->parent_policy_id : $policy->id;
-
-        return PolicyService::coversService($policyId, $this->service_id, $this->appointment->doctor_id);
+        return PolicyService::query()
+            ->where('policy_id', $policyId)
+            ->whereHas('coupon', function ($query) {
+                $query->where('service_id', $this->service_id)
+                    ->orWhereHas('services', function ($q) {
+                        $q->where('services.id', $this->service_id);
+                    });
+            })
+            ->whereColumn('used', '<', 'included')
+            ->exists();
     }
 
     /**

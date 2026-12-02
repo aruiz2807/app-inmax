@@ -1,11 +1,11 @@
 <x-ui.modal
-    id="receptionist-appointment-detail-modal"
+    id="appointment-details-modal"
     animation="fade"
     width="2xl"
     heading="Detalle de consulta"
     description="Informacion de paciente, servicios y cierre de cuenta"
-    x-on:open-receptionist-appointment-detail-modal.window="$data.open()"
-    x-on:close-receptionist-appointment-detail-modal.window="$data.close()"
+    x-on:open-appointment-details-modal.window="$data.open()"
+    x-on:close-appointment-details-modal.window="$data.close()"
 >
     @if($selectedAppointment)
         <div class="space-y-4">
@@ -23,7 +23,7 @@
 
                 
                     <div class="flex flex-col w-full gap-2">
-                        @foreach($selectedAppointment->services as $service)
+                        @foreach($selectedAppointment->services->where('status', \App\Enums\AppointmentStatus::COMPLETED->value) as $service)
                             <div class="flex p-2 bg-[#FFFFFF] rounded-2xl shadow-sm hover:shadow-md transition-shadow border border-white/50">
                                 <x-ui.avatar size="xl" icon="user" color="teal" src="/img/checkup.png" circle />
 
@@ -57,13 +57,13 @@
                 <p class="text-sm"><span class="font-semibold">Total cuenta:</span> ${{ $allServicesCovered && is_null($selectedAppointment->user_payment) ? '0.00' : number_format((float) $selectedAppointment->subtotal, 2) }}</p>
 
                 @if((float) $selectedAppointment->coupon_discount > 0)
-                    <p class="text-sm"><span class="font-semibold">Descuento cupon:</span> -${{ number_format((float) $selectedAppointment->coupon_discount, 2) }}</p>
+                    <p class="text-sm"><span class="font-semibold">Descuento cupon:</span> ${{ number_format((float) $selectedAppointment->coupon_discount, 2) }}</p>
                 @else
                     <p class="text-sm"><span class="font-semibold">Descuento cupon:</span> No aplicado</p>
                 @endif
-
+                <p class="text-sm"><span class="font-semibold">Descuento proveedor:</span> ${{ number_format((float) $selectedAppointment->subtotal - ($selectedAppointment->coupon_discount + $selectedAppointment->user_payment), 2) }}</p>
                 <p class="text-sm"><span class="font-semibold">Cobro al paciente:</span> ${{ number_format((float) $selectedAppointment->user_payment, 2) }}</p>
-                <p class="text-sm"><span class="font-semibold">Comision Inmax:</span> ${{ number_format((float) $selectedAppointment->commission, 2) }}</p>
+                <p class="text-sm"><span class="font-semibold">Comision Inmax:</span> -${{ number_format((float) abs($selectedAppointment->commission), 2) }}</p>
                 <p class="text-sm"><span class="font-semibold">Ganancia proveedor:</span> ${{ number_format((float) $selectedAppointment->total, 2) }}</p>
             </div>
         </div>
