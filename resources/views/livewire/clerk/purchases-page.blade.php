@@ -98,6 +98,50 @@
     >
         @if($selectedPurchase)
             <div class="space-y-4">
+                @if ($selectedPurchase->status === 'in_progress')
+                    <div class="flex gap-2" x-data="{ eanValue: @entangle('scannedEan').live }" @refresh-scan-input.window="eanValue = ''; $nextTick(() => document.querySelector('[data-scan-input]')?.focus())">
+                        @if ($scanningMode)
+                            <x-ui.button
+                                type="button"
+                                wire:click="exitScanningMode"
+                                icon="x-mark"
+                                variant="outline"
+                                color="red"
+                            >
+                                Cancelar escaneo
+                            </x-ui.button>
+
+                            <x-ui.input 
+                                type="text"
+                                x-model="eanValue"
+                                wire:model.live="scannedEan"
+                                wire:keydown.enter="processScan"
+                                placeholder="Escanear código EAN..."
+                                autofocus
+                                class="flex-1"
+                                data-scan-input
+                            />
+                        @else
+                            <x-ui.button
+                                type="button"
+                                wire:click="enterScanningMode"
+                                variant="primary"
+                                color="teal"
+                            >
+                                Escanear
+                            </x-ui.button>
+                        @endif
+                    </div>
+
+                    @if ($lastScannedMedication)
+                        <div class="bg-green-50 border border-green-200 rounded-lg p-3">
+                            <p class="text-sm text-green-800">
+                                <strong>✓ Escaneado:</strong> {{ $lastScannedMedication }}
+                            </p>
+                        </div>
+                    @endif
+                @endif
+
                 <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
                     <div>
                         <x-ui.label>Folio</x-ui.label>
@@ -128,7 +172,7 @@
                                 <th class="px-4 py-3 text-left font-semibold">Medicamento</th>
                                 <th class="px-4 py-3 text-left font-semibold">EAN</th>
                                 <th class="px-4 py-3 text-right font-semibold">Solicitado</th>
-                                <th class="px-4 py-3 text-right font-semibold">Recibido</th>
+                                <th class="px-4 py-3 text-right font-semibold w-60">Recibido</th>
                                 <th class="px-4 py-3 text-right font-semibold">Importe</th>
                             </tr>
                         </thead>
@@ -146,7 +190,36 @@
                                     <td class="px-4 py-3 font-medium"> {{ $detail->medication?->name ?? 'Sin nombre' }} </td>
                                     <td class="px-4 py-3">{{ $detail->medication?->ean_code ?? '-' }}</td>
                                     <td class="px-4 py-3 text-right">{{ $detail->requested_quantity }}</td>
-                                    <td class="px-4 py-3 text-right">{{ $detail->received_quantity }}</td>
+                                    @if ($selectedPurchase->status === 'in_progress')
+                                        <td class="px-2 py-3 text-right w-60">
+                                            <div class="flex items-center justify-end gap-2">
+                                                <x-ui.button 
+                                                    type="button" 
+                                                    variant="outline" 
+                                                    size="sm"
+                                                    wire:click="decrementQuantity({{ $detail->id }})"
+                                                    icon="minus"
+                                                />
+
+                                                <x-ui.input 
+                                                    type="number" 
+                                                    wire:model.live="adjustmentQuantities.{{ $detail->id }}"
+                                                    wire:change="updateReceivedQuantity({{ $detail->id }})"
+                                                    class="w-6 text-center"
+                                                />
+
+                                                <x-ui.button 
+                                                    type="button" 
+                                                    variant="outline" 
+                                                    size="sm"
+                                                    wire:click="incrementQuantity({{ $detail->id }})"
+                                                    icon="plus"
+                                                />
+                                            </div>
+                                        </td>
+                                    @else
+                                        <td class="px-2 py-3 text-right w-60">{{ $detail->received_quantity }}</td>
+                                    @endif
                                     <td class="px-4 py-3 text-right">${{ number_format((float) $detail->price, 2) }}</td>
                                 </tr>
                             @empty
@@ -161,15 +234,36 @@
                 </div>
 
                 <div class="w-full flex justify-end gap-3 pt-2">
-                    <x-ui.button
-                        type="button"
-                        x-on:click="$data.close();"
-                        wire:click="resetPurchaseDetails"
-                        icon="x-mark"
-                        variant="outline"
-                    >
-                        Cerrar
-                    </x-ui.button>
+                    @if ($selectedPurchase->status === 'in_progress')
+                        <x-ui.button
+                            type="button"
+                            x-on:click="$data.close();"
+                            icon="x-mark"
+                            variant="outline"
+                        >
+                            Cancelar
+                        </x-ui.button>
+
+                        <x-ui.button
+                            type="button"
+                            wire:click="confirmPurchase"
+                            icon="check"
+                            variant="primary"
+                            color="teal"
+                        >
+                            Guardar y recibir
+                        </x-ui.button>
+                    @else
+                        <x-ui.button
+                            type="button"
+                            x-on:click="$data.close();"
+                            wire:click="resetPurchaseDetails"
+                            icon="x-mark"
+                            variant="outline"
+                        >
+                            Cerrar
+                        </x-ui.button>
+                    @endif
                 </div>
             </div>
         @endif

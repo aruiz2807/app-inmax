@@ -154,7 +154,7 @@ class MedicationsPage extends Component
                 'id' => $movement->id,
                 'created_at' => $movement->created_at?->format('d/m/Y H:i') ?? '-',
                 'type' => $movement->type,
-                'type_label' => $movement->type === 'IN' ? 'Entrada' : 'Salida',
+                'type_label' => $movement->type === 'IN' ? 'Entrada' : ($movement->type === 'OUT' ? 'Salida' : 'Por recibir'),
                 'quantity' => (int) $movement->quantity,
                 'reference' => $movement->reference ?: '-',
                 'adjustment_comment' => $movement->adjustment_comment ?: '-',

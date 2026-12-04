@@ -96,6 +96,7 @@ final class PurchasesTable extends PowerGridComponent
             Filter::select('status', 'status')
                 ->dataSource(collect([
                     ['id' => 'requested', 'name' => 'Solicitado'],
+                    ['id' => 'in_progress', 'name' => 'Por recibir'],
                     ['id' => 'received', 'name' => 'Recibido'],
                     ['id' => 'partial', 'name' => 'Parcial'],
                     ['id' => 'closed', 'name' => 'Cerrado'],
@@ -109,7 +110,7 @@ final class PurchasesTable extends PowerGridComponent
     {
         return [
             Button::add('details')
-                ->slot(Blade::render('<div class="flex items-center gap-2"><x-ui.icon name="eye" variant="outline" class="w-5 h-5"/><span>Ver detalle</span></div>'))
+                ->slot(Blade::render('<div class="flex items-center gap-2"><x-ui.icon name="eye" variant="outline" class="w-5 h-5"/><span>Detalle</span></div>'))
                 ->id()
                 ->class('text-slate-600 hover:bg-slate-50 px-2 py-1 rounded transition-colors')
                 ->dispatch('showPurchaseDetails', ['purchaseId' => $row->id]),
@@ -132,6 +133,7 @@ final class PurchasesTable extends PowerGridComponent
     {
         [$label, $badgeClass] = match ($status) {
             'requested' => ['Solicitado', 'bg-amber-100 text-amber-700'],
+            'in_progress' => ['Por recibir', 'bg-blue-100 text-blue-700'],
             'received' => ['Recibido', 'bg-sky-100 text-sky-700'],
             'partial' => ['Parcial', 'bg-orange-100 text-orange-700'],
             'closed' => ['Cerrado', 'bg-emerald-100 text-emerald-700'],
