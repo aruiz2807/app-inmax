@@ -60,47 +60,68 @@ class PurchasesPage extends Component
             'uploadInvoiceXmlFile.max' => 'El XML no debe superar 2MB.',
         ]);
 
-        $purchase = MedicationPurchase::create([
-            'supplier_id' => (int) $validated['uploadSupplierId'],
-            'invoice' => null,
-            'subtotal' => 0,
-            'total' => 0,
-            'status' => MedicationPurchasesStatus::Requested->value,
-        ]);
-
-        $storedPdfPath = $validated['uploadInvoicePdfFile']->storeAs(
-            'purchase-invoices',
-            "purchase-{$purchase->id}.pdf"
-        );
-
-        $storedXmlPath = $validated['uploadInvoiceXmlFile']->storeAs(
-            'purchase-invoices',
-            "purchase-{$purchase->id}.xml"
-        );
-
+        $storedPaths = [];
         try {
-            $parsedSummary = $this->processInvoiceXml($purchase, $storedXmlPath);
+            $parsedSummary = DB::transaction(function () use ($validated, &$storedPaths) {
+                $purchase = MedicationPurchase::create([
+                    'supplier_id' => (int) $validated['uploadSupplierId'],
+                    'invoice' => null,
+                    'subtotal' => 0,
+                    'total' => 0,
+                    'status' => MedicationPurchasesStatus::Requested->value,
+                ]);
+
+                foreach (['pdf' => 'uploadInvoicePdfFile', 'xml' => 'uploadInvoiceXmlFile'] as $extension => $field) {
+                    $path = "purchase-invoices/purchase-{$purchase->id}.{$extension}";
+                    if (Storage::disk('local')->exists($path)) {
+                        throw new \RuntimeException("Invoice file already exists: {$path}");
+                    }
+
+                    $storedPaths[] = $path;
+                    $stream = $validated[$field]->readStream();
+                    if (! is_resource($stream)) {
+                        throw new \RuntimeException("Unable to read uploaded invoice file: {$path}");
+                    }
+
+                    try {
+                        $stored = Storage::disk('local')->put($path, $stream);
+                    } finally {
+                        fclose($stream);
+                    }
+
+                    if (! $stored) {
+                        throw new \RuntimeException("Unable to store invoice file: {$path}");
+                    }
+                }
+
+                return $this->processInvoiceXml($purchase, $storedPaths[1]);
+            });
             $parsedSummary['matched_items'] = $parsedSummary['matched_items'] - $parsedSummary['new_items'];
         } catch (Throwable $exception) {
-            Log::error('PurchasesPage failed processing invoice XML', [
-                'purchase_id' => $purchase->id,
-                'invoice_path' => $storedPdfPath,
-                'xml_path' => $storedXmlPath,
-                'message' => $exception->getMessage(),
-                'line' => $exception->getLine(),
-                'file' => $exception->getFile(),
+            Log::error('PurchasesPage failed uploading invoice', [
+                'paths' => $storedPaths,
+                'exception' => $exception,
             ]);
+
+            foreach ($storedPaths as $path) {
+                try {
+                    if (! Storage::disk('local')->delete($path)) {
+                        Log::error('PurchasesPage failed deleting invoice file', ['path' => $path]);
+                    }
+                } catch (Throwable $cleanupException) {
+                    Log::error('PurchasesPage failed deleting invoice file', [
+                        'path' => $path,
+                        'exception' => $cleanupException,
+                    ]);
+                }
+            }
 
             $this->dispatch(
                 'notify',
-                type: 'warning',
-                content: 'Se respaldaron PDF y XML, pero no fue posible procesar el XML.',
+                type: 'error',
+                content: 'No fue posible cargar la factura. Revise los archivos e intente nuevamente.',
                 duration: 5000
             );
-
-            $this->dispatch('close-upload-invoice-modal');
-            $this->resetUploadForm();
-            $this->dispatch('pg:eventRefresh-purchasesTable');
 
             return;
         }
@@ -435,6 +456,10 @@ class PurchasesPage extends Component
         }
 
         $parsedInvoice = $this->extractInvoiceDataFromXml($xml);
+        if ($parsedInvoice['items'] === []) {
+            throw new \RuntimeException('The invoice XML contains no valid medication items.');
+        }
+
         $medicationsByEan = $this->buildMedicationEanIndex();
 
         /*Log::info('PurchasesPage XML parse summary', [
@@ -532,8 +557,7 @@ class PurchasesPage extends Component
                         'file' => $rowException->getFile(),
                     ]);
 
-                    $newItems++;
-                    continue;
+                    throw $rowException;
                 }
             }
 
