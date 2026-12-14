@@ -101,7 +101,7 @@
                     {{-- Límites: lado a lado --}}
                     @if($form->type === 'Amount' || $form->type === 'Percentage')
                         <div>
-                            <x-ui.field required>
+                            <x-ui.field>
                                 <x-ui.label>Límite inferior</x-ui.label>
                                 <x-ui.input wire:model="form.min" name="min" x-mask:dynamic="$money($input)" placeholder="0.00">
                                     <x-slot name="prefix">$</x-slot>
@@ -111,7 +111,7 @@
                         </div>
 
                         <div>
-                            <x-ui.field required>
+                            <x-ui.field>
                                 <x-ui.label>Límite superior</x-ui.label>
                                 <x-ui.input wire:model="form.max" name="max" x-mask:dynamic="$money($input)" placeholder="0.00">
                                     <x-slot name="prefix">$</x-slot>
