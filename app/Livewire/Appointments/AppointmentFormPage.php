@@ -67,6 +67,11 @@ class AppointmentFormPage extends Component
         $this->user = User::find($value);
     }
 
+    public function updatedSelectedDate()
+    {
+        $this->selectedTime = null;
+    }
+
     public function updatedSelectedDoctor($value)
     {
         $this->reset([

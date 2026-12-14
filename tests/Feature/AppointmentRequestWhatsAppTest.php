@@ -21,6 +21,17 @@ class AppointmentRequestWhatsAppTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_changing_appointment_date_clears_selected_time(): void
+    {
+        Livewire::test(AppointmentFormPage::class, ['appointmentId' => null])
+            ->set('selectedTime', '11:00')
+            ->set('selectedDate', '2026-03-25')
+            ->assertSet('selectedTime', null)
+            ->set('selectedTime', '12:00')
+            ->set('selectedDate', '2026-03-26')
+            ->assertSet('selectedTime', null);
+    }
+
     public function test_resetting_appointment_form_clears_all_selections(): void
     {
         Livewire::test(AppointmentFormPage::class, ['appointmentId' => null])
