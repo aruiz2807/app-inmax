@@ -94,12 +94,17 @@
         heading="Detalle de factura"
         description="Revise la informacion general y los medicamentos incluidos en la compra"
         x-on:open-purchase-details-modal.window="$data.open()"
-        x-on:close-purchase-details-modal.window="$data.close()"
+        x-on:close-purchase-details-modal.window="$data.close(true, true)"
+        x-on:modal-closing="if (Object.values($wire.adjustmentQuantities).some(quantity => quantity !== '' && Number(quantity) !== 0) && !confirm('¿Seguro de salir? Se perderán los cambios.')) $event.preventDefault()"
     >
         @if($selectedPurchase)
             <div class="space-y-4">
                 @if ($selectedPurchase->status === 'in_progress')
-                    <div class="flex gap-2" x-data="{ eanValue: @entangle('scannedEan').live }" @refresh-scan-input.window="eanValue = ''; $nextTick(() => document.querySelector('[data-scan-input]')?.focus())">
+                    <div
+                        class="flex gap-2"
+                        x-data="{ eanValue: @entangle('scannedEan').live }"
+                        @refresh-scan-input.window="eanValue = ''; $nextTick(() => $root.querySelector('input')?.focus())"
+                    >
                         @if ($scanningMode)
                             <x-ui.button
                                 type="button"
@@ -111,16 +116,19 @@
                                 Cancelar escaneo
                             </x-ui.button>
 
-                            <x-ui.input 
-                                type="text"
-                                x-model="eanValue"
-                                wire:model.live="scannedEan"
-                                wire:keydown.enter="processScan"
-                                placeholder="Escanear código EAN..."
-                                autofocus
+                            <div
+                                wire:key="scan-input"
                                 class="flex-1"
-                                data-scan-input
-                            />
+                                x-intersect="setTimeout(() => $el.querySelector('input')?.focus(), 200)"
+                            >
+                                <x-ui.input
+                                    type="text"
+                                    x-model="eanValue"
+                                    wire:keydown.enter="processScan"
+                                    placeholder="Escanear código EAN..."
+                                    data-scan-input
+                                />
+                            </div>
                         @else
                             <x-ui.button
                                 type="button"
@@ -172,7 +180,7 @@
                                 <th class="px-4 py-3 text-left font-semibold">Medicamento</th>
                                 <th class="px-4 py-3 text-left font-semibold">EAN</th>
                                 <th class="px-4 py-3 text-right font-semibold">Solicitado</th>
-                                <th class="px-4 py-3 text-right font-semibold w-60">Recibido</th>
+                                <th class="px-4 py-3 text-center font-semibold w-60">Recibido</th>
                                 <th class="px-4 py-3 text-right font-semibold">Importe</th>
                             </tr>
                         </thead>

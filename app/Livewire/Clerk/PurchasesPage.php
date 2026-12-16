@@ -227,10 +227,12 @@ class PurchasesPage extends Component
         // Inicializar el array de cantidades a recibir con los valores actuales
         $this->adjustmentQuantities = [];
         foreach ($this->selectedPurchase->details as $detail) {
-            $this->adjustmentQuantities[$detail->id] = $detail->received_quantity;
+            //$this->adjustmentQuantities[$detail->id] = $detail->received_quantity;
+            $this->adjustmentQuantities[$detail->id] = 0;
         }
 
         $this->dispatch('open-purchase-details-modal');
+        $this->enterScanningMode();
     }
 
     public function resetPurchaseDetails()
@@ -268,7 +270,7 @@ class PurchasesPage extends Component
         $this->adjustmentQuantities[$detailId] = $newQuantity;
 
         // Actualizar la BD inmediatamente
-        $detail->update([
+        /*$detail->update([
             'received_quantity' => $newQuantity,
         ]);
 
@@ -283,7 +285,7 @@ class PurchasesPage extends Component
             $movement->update([
                 'quantity' => $newQuantity,
             ]);
-        }
+        }*/
 
         // Recargar los detalles del modal
         $this->selectedPurchase->refresh();
@@ -291,12 +293,6 @@ class PurchasesPage extends Component
 
     public function enterScanningMode()
     {
-        // Resetear todas las cantidades a 0
-        foreach ($this->selectedPurchase->details as $detail) {
-            $this->adjustmentQuantities[$detail->id] = 0;
-            $detail->update(['received_quantity' => 0]);
-        }
-
         $this->scanningMode = true;
         $this->scannedEan = '';
         $this->lastScannedMedication = null;
@@ -304,7 +300,7 @@ class PurchasesPage extends Component
         $this->dispatch(
             'notify',
             type: 'info',
-            content: 'Modo de escaneo activado. Todas las cantidades han sido resetadas a 0.',
+            content: 'Modo de escaneo activado.',
             duration: 3000
         );
     }
@@ -363,34 +359,12 @@ class PurchasesPage extends Component
         $this->adjustmentQuantities[$foundDetail->id]++;
         $newQuantity = $this->adjustmentQuantities[$foundDetail->id];
 
-        // Actualizar la BD inmediatamente
-        $foundDetail->update(['received_quantity' => $newQuantity]);
-
-        // Actualizar el movimiento asociado
-        $movement = MedicationMovement::query()
-            ->where('medication_purchase_id', $foundDetail->medication_purchase_id)
-            ->where('medication_id', $foundDetail->medication_id)
-            ->where('type', MedicationMovementType::INPROGRESS->value)
-            ->first();
-
-        if ($movement) {
-            $movement->update(['quantity' => $newQuantity]);
-        }
-
         // Mostrar el nombre del medicamento escaneado
         $medicationName = $foundDetail->medication?->name ?? 'Sin nombre';
         $this->lastScannedMedication = "{$medicationName} (Cantidad: {$newQuantity})";
 
         // Limpiar el input para el siguiente escaneo
         $this->scannedEan = '';
-
-        // Recargar los detalles del modal con los movimientos actualizados
-        $this->selectedPurchase->load(['details.medication', 'supplier']);
-
-        // Actualizar el array de cantidades con los valores actuales de la BD
-        foreach ($this->selectedPurchase->details as $detail) {
-            $this->adjustmentQuantities[$detail->id] = $detail->received_quantity;
-        }
 
         // Disparar evento para limpiar el input en el frontend
         $this->dispatch('refresh-scan-input');
@@ -411,13 +385,16 @@ class PurchasesPage extends Component
             // Actualizar todos los movimientos de tipo IN_PROGRESS a IN (recibido)
             // y sincronizar las cantidades con los detalles de la compra
             foreach ($this->selectedPurchase->details as $detail) {
+                $quantity = max(0, (int) ($this->adjustmentQuantities[$detail->id] ?? 0));
+                $detail->update(['received_quantity' => $quantity]);
+
                 MedicationMovement::query()
                     ->where('medication_purchase_id', $this->selectedPurchase->id)
                     ->where('medication_id', $detail->medication_id)
                     ->where('type', MedicationMovementType::INPROGRESS->value)
                     ->update([
                         'type' => MedicationMovementType::IN->value,
-                        'quantity' => $detail->received_quantity,
+                        'quantity' => $quantity,
                     ]);
             }
         });

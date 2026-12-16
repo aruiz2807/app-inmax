@@ -2,8 +2,10 @@
 
 namespace Tests\Feature;
 
+use App\Enums\MedicationMovementType;
 use App\Livewire\Clerk\PurchasesPage;
 use App\Models\MedicationMovement;
+use App\Models\MedicationPurchase;
 use App\Models\Supplier;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -120,6 +122,63 @@ class PurchasesPageUploadInvoiceTest extends TestCase
 
         $this->assertDatabaseCount('medication_purchases', 0);
         $this->assertSame([], $disk->files('purchase-invoices'));
+    }
+
+    public function test_receipt_changes_are_discarded_until_the_purchase_is_confirmed(): void
+    {
+        $supplier = Supplier::create(['name' => 'Proveedor']);
+        $component = $this->invoiceComponent($supplier, $this->invoiceXml(true))
+            ->call('uploadInvoice');
+        $purchase = MedicationPurchase::with('details.medication')->sole();
+        $scanned = $purchase->details->firstWhere('medication.ean_code', '1111111111111');
+        $manual = $purchase->details->firstWhere('medication.ean_code', '2222222222222');
+
+        $component->call('showPurchaseDetails', $purchase->id)
+            ->set('scannedEan', '1111111111111')
+            ->call('processScan')
+            ->set('scannedEan', '1111111111111')
+            ->call('processScan')
+            ->call('incrementQuantity', $manual->id)
+            ->call('incrementQuantity', $manual->id)
+            ->assertSet("adjustmentQuantities.{$scanned->id}", 2)
+            ->assertSet("adjustmentQuantities.{$manual->id}", 2);
+
+        $this->assertSame(1, $scanned->fresh()->received_quantity);
+        $this->assertSame(1, $manual->fresh()->received_quantity);
+        $this->assertDatabaseHas('medication_movements', [
+            'medication_purchase_id' => $purchase->id,
+            'medication_id' => $scanned->medication_id,
+            'type' => MedicationMovementType::INPROGRESS->value,
+            'quantity' => 1,
+        ]);
+
+        $component->call('resetPurchaseDetails')
+            ->call('showPurchaseDetails', $purchase->id)
+            ->assertSet("adjustmentQuantities.{$scanned->id}", 0)
+            ->set('scannedEan', '1111111111111')
+            ->call('processScan')
+            ->set('scannedEan', '1111111111111')
+            ->call('processScan')
+            ->call('incrementQuantity', $manual->id)
+            ->call('incrementQuantity', $manual->id)
+            ->call('incrementQuantity', $manual->id)
+            ->call('confirmPurchase')
+            ->assertDispatched('close-purchase-details-modal');
+
+        $this->assertSame(2, $scanned->fresh()->received_quantity);
+        $this->assertSame(3, $manual->fresh()->received_quantity);
+        $this->assertDatabaseHas('medication_movements', [
+            'medication_purchase_id' => $purchase->id,
+            'medication_id' => $scanned->medication_id,
+            'type' => MedicationMovementType::IN->value,
+            'quantity' => 2,
+        ]);
+        $this->assertDatabaseHas('medication_movements', [
+            'medication_purchase_id' => $purchase->id,
+            'medication_id' => $manual->medication_id,
+            'type' => MedicationMovementType::IN->value,
+            'quantity' => 3,
+        ]);
     }
 
     private function invoiceComponent(Supplier $supplier, string $xml)

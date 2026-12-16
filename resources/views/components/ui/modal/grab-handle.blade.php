@@ -52,7 +52,10 @@
             
             if (this.distance > 100) {
                 // Close modal
-                $data.close();
+                if ($data.close() === false) {
+                    this.enableDefaultAnimations();
+                    this.resetTransform();
+                }
             } else {
                 // Snap back
                 this.enableDefaultAnimations();

@@ -149,11 +149,13 @@
             this.isOpen = true;
         },
 
-        close(force = false) {
-            if (this.persistent && !force) return;
+        close(force = false, skipConfirmation = false) {
+            if (this.persistent && !force) return false;
+            if (this.isOpen && !skipConfirmation && !this.$el.dispatchEvent(new CustomEvent('modal-closing', { cancelable: true }))) return false;
             // clean the global $modal store (mandantory even for isolated modals)
             $modal.close(this.modalId);
             this.isOpen = false;
+            return true;
         },
         forseClose() {
             this.close(true);
@@ -181,7 +183,7 @@
         },
 
         destroy() {
-            this.close();
+            this.close(false, true);
             document.body.style.overflow = '';
         },
     }"
