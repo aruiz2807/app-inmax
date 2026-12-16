@@ -14,12 +14,15 @@ class MedicationPurchaseDetail extends Model
         'medication_id',
         'requested_quantity',
         'received_quantity',
+        'confirmed_quantity',
+        'source',
         'price',
     ];
 
     protected $casts = [
         'requested_quantity' => 'integer',
         'received_quantity' => 'integer',
+        'confirmed_quantity' => 'integer',
         'price' => 'decimal:2',
     ];
 

@@ -9,6 +9,7 @@ enum MedicationPurchasesStatus: string
     case Received = 'received';
     case Partial = 'partial';
     case Closed = 'closed';
+    case Cancelled = 'cancelled';
 
     public function label(): string
     {
@@ -18,6 +19,7 @@ enum MedicationPurchasesStatus: string
             self::Received => 'Recibido',
             self::Partial => 'Parcial',
             self::Closed => 'Cerrado',
+            self::Cancelled => 'Cancelada',
         };
     }
 }
