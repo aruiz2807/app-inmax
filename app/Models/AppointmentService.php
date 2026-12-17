@@ -161,7 +161,7 @@ class AppointmentService extends Model
     public function isEffectivelyCovered()
     {
         $appointment = $this->appointment;
-        $isPaid = $appointment && $appointment->status === AppointmentStatus::COMPLETED;
+        $isPaid = $appointment && ($appointment->status === AppointmentStatus::COMPLETED || $appointment->subtotal > 0);
 
         if ($this->coupon_id) {
             if ($isPaid) {

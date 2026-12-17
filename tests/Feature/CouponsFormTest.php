@@ -126,6 +126,63 @@ class CouponsFormTest extends TestCase
             ->assertHasErrors(['form.service' => 'required']);
     }
 
+    public function test_empty_coupon_limits_are_stored_as_zero(): void
+    {
+        Livewire::test(CouponsPage::class)
+            ->set('form.name', 'Sin límites')
+            ->set('form.services', ['1'])
+            ->set('form.min', '')
+            ->set('form.max', null)
+            ->call('save')
+            ->assertHasNoErrors();
+
+        $this->assertDatabaseHas('coupons', [
+            'name' => 'Sin límites',
+            'limit_min' => 0,
+            'limit_max' => 0,
+        ]);
+    }
+
+    public function test_coupon_lower_limit_cannot_exceed_a_nonzero_upper_limit(): void
+    {
+        Livewire::test(CouponsPage::class)
+            ->set('form.name', 'Límites inválidos')
+            ->set('form.services', ['1'])
+            ->set('form.min', '1,000')
+            ->set('form.max', '500')
+            ->call('save')
+            ->assertHasErrors(['form.min' => 'lte']);
+
+        $this->assertDatabaseMissing('coupons', ['name' => 'Límites inválidos']);
+    }
+
+    public function test_coupon_limits_are_valid_when_equal_or_upper_limit_is_zero(): void
+    {
+        $component = Livewire::test(CouponsPage::class)
+            ->set('form.name', 'Límites iguales')
+            ->set('form.services', ['1'])
+            ->set('form.min', '500')
+            ->set('form.max', '500')
+            ->call('save')
+            ->assertHasNoErrors();
+
+        $id = DB::table('coupons')->where('name', 'Límites iguales')->value('id');
+
+        $component->call('edit', $id)
+            ->set('form.min', '1,000')
+            ->set('form.max', '500')
+            ->call('save')
+            ->assertHasErrors(['form.min' => 'lte']);
+
+        $this->assertDatabaseHas('coupons', ['id' => $id, 'limit_min' => 500, 'limit_max' => 500]);
+
+        $component->set('form.max', '')
+            ->call('save')
+            ->assertHasNoErrors();
+
+        $this->assertDatabaseHas('coupons', ['id' => $id, 'limit_min' => 1000, 'limit_max' => 0]);
+    }
+
     public function test_the_visible_fields_depend_on_coupon_type(): void
     {
         Livewire::test(CouponsPage::class)

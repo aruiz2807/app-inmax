@@ -2,6 +2,7 @@
 
 namespace App\Livewire\Clerk;
 
+use App\Enums\MedicationPurchasesStatus;
 use App\Models\MedicationPurchase;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
@@ -96,9 +97,11 @@ final class PurchasesTable extends PowerGridComponent
             Filter::select('status', 'status')
                 ->dataSource(collect([
                     ['id' => 'requested', 'name' => 'Solicitado'],
+                    ['id' => 'in_progress', 'name' => 'Por recibir'],
                     ['id' => 'received', 'name' => 'Recibido'],
                     ['id' => 'partial', 'name' => 'Parcial'],
                     ['id' => 'closed', 'name' => 'Cerrado'],
+                    ['id' => 'cancelled', 'name' => 'Cancelada'],
                 ]))
                 ->optionValue('id')
                 ->optionLabel('name'),
@@ -107,9 +110,9 @@ final class PurchasesTable extends PowerGridComponent
 
     public function actions(MedicationPurchase $row): array
     {
-        return [
+        $actions = [
             Button::add('details')
-                ->slot(Blade::render('<div class="flex items-center gap-2"><x-ui.icon name="eye" variant="outline" class="w-5 h-5"/><span>Ver detalle</span></div>'))
+                ->slot(Blade::render('<div class="flex items-center gap-2"><x-ui.icon name="eye" variant="outline" class="w-5 h-5"/><span>Detalle</span></div>'))
                 ->id()
                 ->class('text-slate-600 hover:bg-slate-50 px-2 py-1 rounded transition-colors')
                 ->dispatch('showPurchaseDetails', ['purchaseId' => $row->id]),
@@ -126,15 +129,27 @@ final class PurchasesTable extends PowerGridComponent
                 ->class('text-cyan-600 hover:bg-cyan-50 px-2 py-1 rounded transition-colors')
                 ->dispatch('downloadPurchaseInvoiceXml', ['purchaseId' => $row->id]),
         ];
+
+        if ($row->status === MedicationPurchasesStatus::InProgress->value) {
+            $actions[] = Button::add('cancel')
+                ->slot(Blade::render('<div class="flex items-center gap-2"><x-ui.icon name="x-circle" variant="outline" class="w-5 h-5"/><span>Cancelar</span></div>'))
+                ->id()
+                ->class('text-red-600 hover:bg-red-50 px-2 py-1 rounded transition-colors')
+                ->dispatch('openCancelPurchase', ['purchaseId' => $row->id]);
+        }
+
+        return $actions;
     }
 
     private function statusBadge(string $status): string
     {
         [$label, $badgeClass] = match ($status) {
             'requested' => ['Solicitado', 'bg-amber-100 text-amber-700'],
+            'in_progress' => ['Por recibir', 'bg-blue-100 text-blue-700'],
             'received' => ['Recibido', 'bg-sky-100 text-sky-700'],
             'partial' => ['Parcial', 'bg-orange-100 text-orange-700'],
             'closed' => ['Cerrado', 'bg-emerald-100 text-emerald-700'],
+            'cancelled' => ['Cancelada', 'bg-red-100 text-red-700'],
             default => [ucfirst($status), 'bg-neutral-100 text-neutral-700'],
         };
 

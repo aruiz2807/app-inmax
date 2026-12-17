@@ -2,6 +2,8 @@
 
 namespace App\Livewire\Medications;
 
+use App\Enums\MedicationMovementType;
+use App\Enums\MedicationPurchasesStatus;
 use App\Livewire\Forms\MedicationsForm;
 use App\Livewire\Forms\MedicationAdjustmentForm;
 use App\Models\Medication;
@@ -140,7 +142,7 @@ class MedicationsPage extends Component
     {
         $medication = Medication::query()
             ->with([
-                'movements' => fn ($query) => $query->with('user')->latest(),
+                'movements' => fn ($query) => $query->with(['user', 'purchase:id,status'])->latest(),
             ])
             ->find($medicationId);
 
@@ -154,7 +156,12 @@ class MedicationsPage extends Component
                 'id' => $movement->id,
                 'created_at' => $movement->created_at?->format('d/m/Y H:i') ?? '-',
                 'type' => $movement->type,
-                'type_label' => $movement->type === 'IN' ? 'Entrada' : 'Salida',
+                'type_label' => match (true) {
+                    $movement->type === MedicationMovementType::IN->value => 'Entrada',
+                    $movement->type === MedicationMovementType::OUT->value => 'Salida',
+                    $movement->purchase?->status === MedicationPurchasesStatus::Cancelled->value => 'Compra cancelada',
+                    default => 'Por recibir',
+                },
                 'quantity' => (int) $movement->quantity,
                 'reference' => $movement->reference ?: '-',
                 'adjustment_comment' => $movement->adjustment_comment ?: '-',

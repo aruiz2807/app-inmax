@@ -22,10 +22,8 @@ class CouponsForm extends Form
     #[Validate('required')]
     public $value = '0';
 
-    #[Validate('required')]
     public $min = '0';
 
-    #[Validate('required')]
     public $max = '0';
 
     public $service = null;
@@ -117,12 +115,19 @@ class CouponsForm extends Form
             'name' => 'required|string|max:200',
             'type' => ['required', Rule::in(['Amount', 'Percentage', 'Service'])],
             'value' => ['required', 'numeric', 'min:0', $this->type === 'Percentage' ? 'max:100' : 'max:999999.99'],
-            'min' => 'required|numeric|min:0|max:999999.99',
-            'max' => 'required|numeric|min:0|max:999999.99',
+            'min' => [
+                'numeric',
+                'min:0',
+                'max:999999.99',
+                Rule::when(is_numeric($this->max) && (float) $this->max > 0, 'lte:max'),
+            ],
+            'max' => 'numeric|min:0|max:999999.99',
             'inmax_coverage_percent' => 'required|numeric|min:0|max:100',
             'services' => $this->type === 'Amount' ? 'required|array|min:1' : 'array',
             'services.*' => 'required|integer|distinct|exists:services,id',
             'service' => $this->type === 'Amount' ? 'nullable' : 'required|integer|exists:services,id',
+        ], [
+            'min.lte' => 'El límite inferior no puede ser mayor que el límite superior.',
         ]);
 
         if ($this->type === 'Amount' && count($this->services) > 1) {
@@ -143,8 +148,10 @@ class CouponsForm extends Form
     private function normalizeFieldsForType(): void
     {
         $this->value = str_replace(',', '', (string) $this->value);
-        $this->min = str_replace(',', '', (string) $this->min);
-        $this->max = str_replace(',', '', (string) $this->max);
+        $this->min = str_replace(',', '', trim((string) $this->min));
+        $this->max = str_replace(',', '', trim((string) $this->max));
+        $this->min = $this->min === '' ? '0' : $this->min;
+        $this->max = $this->max === '' ? '0' : $this->max;
         $this->inmax_coverage_percent = str_replace(',', '', (string) $this->inmax_coverage_percent);
 
         if ($this->type === 'Service') {

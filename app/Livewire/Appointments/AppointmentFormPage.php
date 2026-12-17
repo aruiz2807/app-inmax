@@ -90,6 +90,11 @@ class AppointmentFormPage extends Component
         }
     }
 
+    public function updatedSelectedDate()
+    {
+        $this->selectedTime = null;
+    }
+
     public function updatedSelectedDoctor($value)
     {
         $this->reset([

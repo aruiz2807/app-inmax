@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
 use Livewire\Component;
 use Livewire\WithFileUploads;
@@ -26,6 +27,21 @@ class PurchasesPage extends Component
     public $uploadInvoicePdfFile = null;
     public $uploadInvoiceXmlFile = null;
     public $selectedPurchase = null;
+    public $adjustmentQuantities = [];
+    public array $returnExcess = [];
+    public bool $showReceiptSummary = false;
+    public $scanningMode = false;
+    public $scannedEan = '';
+    public $lastScannedMedication = null;
+    #[Locked]
+    public ?string $pendingExtraEan = null;
+    #[Locked]
+    public bool $pendingExtraInCatalog = false;
+    #[Locked]
+    public ?int $cancellingPurchaseId = null;
+    #[Locked]
+    public ?string $cancellingInvoice = null;
+    public string $cancellationReason = '';
 
     #[Layout('layouts.app')]
     public function render()
@@ -56,47 +72,68 @@ class PurchasesPage extends Component
             'uploadInvoiceXmlFile.max' => 'El XML no debe superar 2MB.',
         ]);
 
-        $purchase = MedicationPurchase::create([
-            'supplier_id' => (int) $validated['uploadSupplierId'],
-            'invoice' => null,
-            'subtotal' => 0,
-            'total' => 0,
-            'status' => MedicationPurchasesStatus::Requested->value,
-        ]);
-
-        $storedPdfPath = $validated['uploadInvoicePdfFile']->storeAs(
-            'purchase-invoices',
-            "purchase-{$purchase->id}.pdf"
-        );
-
-        $storedXmlPath = $validated['uploadInvoiceXmlFile']->storeAs(
-            'purchase-invoices',
-            "purchase-{$purchase->id}.xml"
-        );
-
+        $storedPaths = [];
         try {
-            $parsedSummary = $this->processInvoiceXml($purchase, $storedXmlPath);
+            $parsedSummary = DB::transaction(function () use ($validated, &$storedPaths) {
+                $purchase = MedicationPurchase::create([
+                    'supplier_id' => (int) $validated['uploadSupplierId'],
+                    'invoice' => null,
+                    'subtotal' => 0,
+                    'total' => 0,
+                    'status' => MedicationPurchasesStatus::Requested->value,
+                ]);
+
+                foreach (['pdf' => 'uploadInvoicePdfFile', 'xml' => 'uploadInvoiceXmlFile'] as $extension => $field) {
+                    $path = "purchase-invoices/purchase-{$purchase->id}.{$extension}";
+                    if (Storage::disk('local')->exists($path)) {
+                        throw new \RuntimeException("Invoice file already exists: {$path}");
+                    }
+
+                    $storedPaths[] = $path;
+                    $stream = $validated[$field]->readStream();
+                    if (! is_resource($stream)) {
+                        throw new \RuntimeException("Unable to read uploaded invoice file: {$path}");
+                    }
+
+                    try {
+                        $stored = Storage::disk('local')->put($path, $stream);
+                    } finally {
+                        fclose($stream);
+                    }
+
+                    if (! $stored) {
+                        throw new \RuntimeException("Unable to store invoice file: {$path}");
+                    }
+                }
+
+                return $this->processInvoiceXml($purchase, $storedPaths[1]);
+            });
             $parsedSummary['matched_items'] = $parsedSummary['matched_items'] - $parsedSummary['new_items'];
         } catch (Throwable $exception) {
-            Log::error('PurchasesPage failed processing invoice XML', [
-                'purchase_id' => $purchase->id,
-                'invoice_path' => $storedPdfPath,
-                'xml_path' => $storedXmlPath,
-                'message' => $exception->getMessage(),
-                'line' => $exception->getLine(),
-                'file' => $exception->getFile(),
+            Log::error('PurchasesPage failed uploading invoice', [
+                'paths' => $storedPaths,
+                'exception' => $exception,
             ]);
+
+            foreach ($storedPaths as $path) {
+                try {
+                    if (! Storage::disk('local')->delete($path)) {
+                        Log::error('PurchasesPage failed deleting invoice file', ['path' => $path]);
+                    }
+                } catch (Throwable $cleanupException) {
+                    Log::error('PurchasesPage failed deleting invoice file', [
+                        'path' => $path,
+                        'exception' => $cleanupException,
+                    ]);
+                }
+            }
 
             $this->dispatch(
                 'notify',
-                type: 'warning',
-                content: 'Se respaldaron PDF y XML, pero no fue posible procesar el XML.',
+                type: 'error',
+                content: 'No fue posible cargar la factura. Revise los archivos e intente nuevamente.',
                 duration: 5000
             );
-
-            $this->dispatch('close-upload-invoice-modal');
-            $this->resetUploadForm();
-            $this->dispatch('pg:eventRefresh-purchasesTable');
 
             return;
         }
@@ -189,22 +226,441 @@ class PurchasesPage extends Component
         return Storage::disk('local')->download($xmlPath, $downloadName);
     }
 
+    #[On('openCancelPurchase')]
+    public function openCancelPurchase(int $purchaseId): void
+    {
+        $this->resetCancellation();
+        $purchase = MedicationPurchase::query()->findOrFail($purchaseId);
+
+        if ($purchase->status !== MedicationPurchasesStatus::InProgress->value) {
+            $this->dispatch('notify', type: 'error', content: 'Solo se pueden cancelar facturas por recibir.', duration: 4000);
+            return;
+        }
+
+        $this->cancellingPurchaseId = $purchase->id;
+        $this->cancellingInvoice = $purchase->invoice ?: 'Compra #' . $purchase->id;
+        $this->dispatch('open-cancel-purchase-modal');
+    }
+
+    public function resetCancellation(): void
+    {
+        $this->cancellingPurchaseId = null;
+        $this->cancellingInvoice = null;
+        $this->cancellationReason = '';
+        $this->resetValidation('cancellationReason');
+    }
+
+    public function cancelPurchase(): void
+    {
+        if ($this->cancellingPurchaseId === null) {
+            $this->dispatch('notify', type: 'error', content: 'Seleccione una factura para cancelar.', duration: 4000);
+            return;
+        }
+
+        $this->cancellationReason = trim($this->cancellationReason);
+        $validated = $this->validate([
+            'cancellationReason' => ['required', 'string', 'max:2000'],
+        ], [
+            'cancellationReason.required' => 'Indique el motivo de la cancelación.',
+            'cancellationReason.max' => 'El motivo no debe superar 2000 caracteres.',
+        ]);
+
+        $userId = auth()->id();
+        if (!$userId) {
+            throw new \RuntimeException('No authenticated user found for purchase cancellation.');
+        }
+
+        $cancelled = DB::transaction(function () use ($validated, $userId) {
+            $purchase = MedicationPurchase::query()->lockForUpdate()->findOrFail($this->cancellingPurchaseId);
+            if ($purchase->status !== MedicationPurchasesStatus::InProgress->value) {
+                return false;
+            }
+
+            $purchase->update([
+                'status' => MedicationPurchasesStatus::Cancelled->value,
+                'cancellation_reason' => $validated['cancellationReason'],
+                'cancelled_by' => $userId,
+                'cancelled_at' => now(),
+            ]);
+
+            return true;
+        });
+
+        if (!$cancelled) {
+            $this->dispatch('notify', type: 'error', content: 'La factura ya no está por recibir y no puede cancelarse.', duration: 4000);
+            $this->dispatch('close-cancel-purchase-modal');
+            $this->resetCancellation();
+            $this->dispatch('pg:eventRefresh-purchasesTable');
+            return;
+        }
+
+        $this->dispatch('notify', type: 'success', content: 'Factura cancelada.', duration: 4000);
+        $this->dispatch('close-cancel-purchase-modal');
+        $this->resetCancellation();
+        $this->dispatch('pg:eventRefresh-purchasesTable');
+    }
+
     #[On('showPurchaseDetails')]
     public function showPurchaseDetails(int $purchaseId)
     {
         $this->selectedPurchase = MedicationPurchase::query()
             ->with([
                 'supplier:id,name',
+                'cancelledBy:id,name',
                 'details.medication:id,ean_code,name,trade_name',
             ])
             ->findOrFail($purchaseId);
 
+        $this->adjustmentQuantities = [];
+        $this->returnExcess = [];
+        $this->pendingExtraEan = null;
+        $this->pendingExtraInCatalog = false;
+        foreach ($this->selectedPurchase->details as $detail) {
+            $this->adjustmentQuantities[$detail->id] = $detail->confirmed_quantity;
+            $this->returnExcess[$detail->id] = false;
+        }
+
+        $this->showReceiptSummary = false;
         $this->dispatch('open-purchase-details-modal');
+        if ($this->selectedPurchase->status === MedicationPurchasesStatus::InProgress->value) {
+            $this->enterScanningMode();
+        } else {
+            $this->exitScanningMode();
+        }
     }
 
     public function resetPurchaseDetails()
     {
         $this->selectedPurchase = null;
+        $this->adjustmentQuantities = [];
+        $this->returnExcess = [];
+        $this->showReceiptSummary = false;
+        $this->scanningMode = false;
+        $this->scannedEan = '';
+        $this->lastScannedMedication = null;
+        $this->pendingExtraEan = null;
+        $this->pendingExtraInCatalog = false;
+    }
+
+    public function incrementQuantity(int $detailId)
+    {
+        if (isset($this->adjustmentQuantities[$detailId])) {
+            $this->adjustmentQuantities[$detailId]++;
+            $this->updateReceivedQuantity($detailId);
+        }
+    }
+
+    public function decrementQuantity(int $detailId)
+    {
+        if (isset($this->adjustmentQuantities[$detailId]) && $this->adjustmentQuantities[$detailId] > 0) {
+            $this->adjustmentQuantities[$detailId]--;
+            $this->updateReceivedQuantity($detailId);
+        }
+    }
+
+    public function updateReceivedQuantity(int $detailId)
+    {
+        $detail = MedicationPurchaseDetail::findOrFail($detailId);
+        $newQuantity = (int) ($this->adjustmentQuantities[$detailId] ?? $detail->confirmed_quantity);
+
+        // Validar que no sea negativo
+        $newQuantity = max(0, $newQuantity);
+        $this->adjustmentQuantities[$detailId] = $newQuantity;
+
+        $this->selectedPurchase->refresh();
+    }
+
+    public function enterScanningMode()
+    {
+        $this->scanningMode = true;
+        $this->scannedEan = '';
+        $this->lastScannedMedication = null;
+
+        $this->dispatch(
+            'notify',
+            type: 'info',
+            content: 'Modo de escaneo activado.',
+            duration: 3000
+        );
+    }
+
+    public function exitScanningMode()
+    {
+        $this->scanningMode = false;
+        $this->scannedEan = '';
+        $this->lastScannedMedication = null;
+    }
+
+    public function processScan()
+    {
+        if (!$this->scannedEan || !$this->selectedPurchase || $this->pendingExtraEan !== null) {
+            return;
+        }
+
+        $ean = $this->normalizeEan($this->scannedEan);
+
+        if ($ean === '') {
+            $this->dispatch(
+                'notify',
+                type: 'warning',
+                content: 'Código EAN inválido.',
+                duration: 2000
+            );
+            $this->scannedEan = '';
+            return;
+        }
+
+        // Buscar el detalle que corresponde a este EAN
+        $foundDetail = null;
+        foreach ($this->selectedPurchase->details as $detail) {
+            $detailEan = $this->normalizeEan((string) $detail->medication?->ean_code);
+            if ($detailEan !== '' && ($detailEan === $ean || ltrim($detailEan, '0') === ltrim($ean, '0'))) {
+                $foundDetail = $detail;
+                break;
+            }
+        }
+
+        if (!$foundDetail) {
+            $this->pendingExtraEan = $ean;
+            $this->pendingExtraInCatalog = $this->findMedicationByEan($ean, $this->buildMedicationEanIndex()) !== null;
+            $this->scannedEan = '';
+            return;
+        }
+
+        // Incrementar la cantidad
+        if (!isset($this->adjustmentQuantities[$foundDetail->id])) {
+            $this->adjustmentQuantities[$foundDetail->id] = $foundDetail->confirmed_quantity;
+        }
+        $this->adjustmentQuantities[$foundDetail->id]++;
+        $newQuantity = $this->adjustmentQuantities[$foundDetail->id];
+
+        // Mostrar el nombre del medicamento escaneado
+        $medicationName = $foundDetail->medication?->name ?? 'Sin nombre';
+        $this->lastScannedMedication = "{$medicationName} (Cantidad: {$newQuantity})";
+
+        // Limpiar el input para el siguiente escaneo
+        $this->scannedEan = '';
+
+        // Disparar evento para limpiar el input en el frontend
+        $this->dispatch('refresh-scan-input');
+    }
+
+    public function discardExtraMedication()
+    {
+        $this->pendingExtraEan = null;
+        $this->pendingExtraInCatalog = false;
+        $this->dispatch('refresh-scan-input');
+    }
+
+    public function addExtraMedication()
+    {
+        if (!$this->selectedPurchase || $this->pendingExtraEan === null) {
+            return;
+        }
+
+        $userId = auth()->id();
+        if (!$userId) {
+            throw new \RuntimeException('No authenticated user found for medication movement creation.');
+        }
+
+        $ean = $this->pendingExtraEan;
+        $detail = DB::transaction(function () use ($ean, $userId) {
+            $purchase = MedicationPurchase::query()
+                ->with('details.medication:id,ean_code')
+                ->lockForUpdate()
+                ->findOrFail($this->selectedPurchase->id);
+
+            if ($purchase->status !== MedicationPurchasesStatus::InProgress->value) {
+                return null;
+            }
+
+            foreach ($purchase->details as $existingDetail) {
+                $detailEan = $this->normalizeEan((string) $existingDetail->medication?->ean_code);
+                if ($detailEan !== '' && ($detailEan === $ean || ltrim($detailEan, '0') === ltrim($ean, '0'))) {
+                    return $existingDetail;
+                }
+            }
+
+            $medication = $this->findMedicationByEan($ean, $this->buildMedicationEanIndex());
+            if (!$medication) {
+                $medication = $this->createNewMedication([
+                    'ean' => $ean,
+                    'description' => 'Medicamento desconocido',
+                    'quantity' => 1,
+                    'importe' => 0,
+                ]);
+            }
+
+            $detail = MedicationPurchaseDetail::create([
+                'medication_purchase_id' => $purchase->id,
+                'medication_id' => $medication->id,
+                'requested_quantity' => 0,
+                'received_quantity' => 0,
+                'source' => 'extra',
+                'price' => 0,
+            ]);
+
+            MedicationMovement::create([
+                'medication_id' => $medication->id,
+                'type' => MedicationMovementType::INPROGRESS->value,
+                'adjustment' => false,
+                'adjustment_comment' => null,
+                'quantity' => 0,
+                'reference' => 'Compra #' . $purchase->id . ' - Factura: ' . ($purchase->invoice ?: ('SIN-FOLIO-' . $purchase->id)),
+                'prescription_id' => null,
+                'medication_purchase_id' => $purchase->id,
+                'user_id' => (int) $userId,
+            ]);
+
+            return $detail;
+        });
+
+        if (!$detail) {
+            $this->dispatch('notify', type: 'error', content: 'Esta compra ya no está pendiente de recepción.', duration: 4000);
+            return;
+        }
+
+        $this->selectedPurchase->refresh()->load([
+            'supplier:id,name',
+            'details.medication:id,ean_code,name,trade_name',
+        ]);
+        $this->adjustmentQuantities[$detail->id] = (int) ($this->adjustmentQuantities[$detail->id] ?? $detail->confirmed_quantity) + 1;
+        $this->returnExcess[$detail->id] = $this->returnExcess[$detail->id] ?? false;
+        $medicationName = $this->selectedPurchase->details->firstWhere('id', $detail->id)?->medication?->name;
+        $this->lastScannedMedication = ($medicationName ?? 'Medicamento desconocido')
+            . " (Cantidad: {$this->adjustmentQuantities[$detail->id]})";
+        $this->discardExtraMedication();
+    }
+
+    public function saveConfirmedQuantities()
+    {
+        if (!$this->selectedPurchase) {
+            return;
+        }
+
+        if ($this->pendingExtraEan !== null) {
+            $this->dispatch('notify', type: 'warning', content: 'Añada o descarte el medicamento escaneado antes de continuar.', duration: 4000);
+            return;
+        }
+
+        $purchase = DB::transaction(function () {
+            $purchase = MedicationPurchase::query()
+                ->with('details')
+                ->lockForUpdate()
+                ->findOrFail($this->selectedPurchase->id);
+            if ($purchase->status !== MedicationPurchasesStatus::InProgress->value) {
+                return null;
+            }
+
+            foreach ($purchase->details as $detail) {
+                $quantity = max(0, (int) ($this->adjustmentQuantities[$detail->id] ?? 0));
+                $detail->update(['confirmed_quantity' => $quantity]);
+                $this->adjustmentQuantities[$detail->id] = $quantity;
+
+                if ($quantity <= $detail->received_quantity) {
+                    $this->returnExcess[$detail->id] = false;
+                } else {
+                    $this->returnExcess[$detail->id] = (bool) ($this->returnExcess[$detail->id] ?? false);
+                }
+            }
+
+            return $purchase;
+        });
+
+        if (!$purchase) {
+            $this->dispatch('notify', type: 'error', content: 'Esta compra ya no está pendiente de recepción.', duration: 4000);
+            return;
+        }
+
+        $this->selectedPurchase = $purchase->fresh()->load([
+            'supplier:id,name',
+            'details.medication:id,ean_code,name,trade_name',
+        ]);
+        $this->scanningMode = false;
+        $this->showReceiptSummary = true;
+
+        $this->dispatch('close-purchase-details-modal');
+        $this->dispatch('open-purchase-summary-modal');
+    }
+
+    public function returnToPurchaseDetails()
+    {
+        if (!$this->selectedPurchase || !$this->showReceiptSummary) {
+            return;
+        }
+
+        $this->showReceiptSummary = false;
+        $this->scanningMode = true;
+        $this->scannedEan = '';
+        $this->lastScannedMedication = null;
+        $this->dispatch('close-purchase-summary-modal');
+        $this->dispatch('open-purchase-details-modal');
+    }
+
+    public function confirmPurchase()
+    {
+        if (!$this->selectedPurchase || !$this->showReceiptSummary) {
+            return;
+        }
+
+        $purchaseId = $this->selectedPurchase->id;
+
+        $received = DB::transaction(function () use ($purchaseId) {
+            $purchase = MedicationPurchase::query()
+                ->with('details')
+                ->lockForUpdate()
+                ->findOrFail($purchaseId);
+
+            if ($purchase->status !== MedicationPurchasesStatus::InProgress->value) {
+                return false;
+            }
+
+            $purchase->update([
+                'status' => MedicationPurchasesStatus::Received->value,
+            ]);
+
+            foreach ($purchase->details as $detail) {
+                $confirmedQuantity = max(0, (int) $detail->confirmed_quantity);
+                $receivedQuantity = max(0, (int) $detail->received_quantity);
+                $returningExcess = $confirmedQuantity > $receivedQuantity
+                    && (bool) ($this->returnExcess[$detail->id] ?? false);
+                $inventoryQuantity = $returningExcess ? $receivedQuantity : $confirmedQuantity;
+
+                $movement = MedicationMovement::query()
+                    ->where('medication_purchase_id', $purchaseId)
+                    ->where('medication_id', $detail->medication_id)
+                    ->where('type', MedicationMovementType::INPROGRESS->value)
+                    ->orderBy('id')
+                    ->first();
+
+                if (!$movement) {
+                    throw new \RuntimeException("No pending inventory movement found for purchase detail {$detail->id}.");
+                }
+
+                $movement->update([
+                    'type' => MedicationMovementType::IN->value,
+                    'quantity' => $inventoryQuantity,
+                ]);
+            }
+
+            return true;
+        });
+
+        if (!$received) {
+            $this->dispatch('notify', type: 'error', content: 'Esta compra ya no está pendiente de recepción.', duration: 4000);
+            return;
+        }
+
+        $this->dispatch(
+            'notify',
+            type: 'success',
+            content: 'Compra confirmada como recibida.',
+            duration: 4000
+        );
+
+        $this->dispatch('close-purchase-summary-modal');
+        $this->resetPurchaseDetails();
+        $this->dispatch('pg:eventRefresh-purchasesTable');
     }
 
     private function processInvoiceXml(MedicationPurchase $purchase, string $xmlPath)
@@ -229,6 +685,10 @@ class PurchasesPage extends Component
         }
 
         $parsedInvoice = $this->extractInvoiceDataFromXml($xml);
+        if ($parsedInvoice['items'] === []) {
+            throw new \RuntimeException('The invoice XML contains no valid medication items.');
+        }
+
         $medicationsByEan = $this->buildMedicationEanIndex();
 
         /*Log::info('PurchasesPage XML parse summary', [
@@ -302,7 +762,7 @@ class PurchasesPage extends Component
 
                     MedicationMovement::create([
                         'medication_id' => $medication->id,
-                        'type' => MedicationMovementType::IN->value,
+                        'type' => MedicationMovementType::INPROGRESS->value,
                         'adjustment' => false,
                         'adjustment_comment' => null,
                         'quantity' => $quantity,
@@ -326,12 +786,11 @@ class PurchasesPage extends Component
                         'file' => $rowException->getFile(),
                     ]);
 
-                    $newItems++;
-                    continue;
+                    throw $rowException;
                 }
             }
 
-            $status = MedicationPurchasesStatus::Received->value;
+            $status = MedicationPurchasesStatus::InProgress->value;
 
             $purchase->update([
                 'invoice' => $parsedInvoice['folio'] ?: ('SIN-FOLIO-' . $purchase->id),
