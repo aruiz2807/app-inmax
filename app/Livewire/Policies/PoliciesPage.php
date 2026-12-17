@@ -5,6 +5,7 @@ namespace App\Livewire\Policies;
 use App\Models\Policy;
 use App\Models\PolicyLegalInformation;
 use App\Models\PolicyService;
+use App\Models\User;
 use App\Services\Auth\PinSetupTokenService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Auth;
@@ -103,8 +104,16 @@ class PoliciesPage extends Component
             ->selectRaw('SUM(included) as total_included, SUM(used) as total_used, SUM(extra) as total_extra')
             ->first();
 
-        $this->policy_type = $policy->type === 'Individual' ? 'Individual' : 'Colectiva';
-        $this->icon = $policy->type === 'Individual' ? 'user' : 'user-group';
+        $this->policy_type = match ($policy->type) {
+            'Individual' => 'Individual',
+            'Pet' => 'Mascotas',
+            default => 'Colectiva',
+        };
+        $this->icon = match ($policy->type) {
+            'Individual' => 'user',
+            'Pet' => 'heart',
+            default => 'user-group',
+        };
         $this->total_included = $sum->total_included ?? 0;
         $this->total_used = $sum->total_used ?? 0;
         $this->total_extra = $sum->total_extra ?? 0;
@@ -202,21 +211,54 @@ class PoliciesPage extends Component
                 'payment_requires_invoice' => $requiresInvoice,
             ]);
 
-            $purpose = $policy->user->pin_set_at
-                ? PinSetupTokenService::PURPOSE_RESET
-                : PinSetupTokenService::PURPOSE_ACTIVATION;
+            if ($policy->type === 'Pet') {
+                $basePhone = $policy->user->clean_phone;
+                $primaryUser = User::query()
+                    ->where('phone', $basePhone)
+                    ->orWhere('phone', "{$basePhone}-01")
+                    ->first() ?? $policy->parentPolicy?->user ?? $policy->user;
 
-            $result = $tokenService->generateSetupLink($policy->user, Auth::user(), $purpose);
+                if ($primaryUser->pin_set_at) {
+                    $policy->user->forceFill([
+                        'pin' => $primaryUser->pin,
+                        'pin_set_at' => $primaryUser->pin_set_at,
+                    ])->save();
 
-            $this->lastPinSetupUrl = $result['url'];
-            $this->lastPinSetupName = $policy->user->name;
-            $this->lastPinSetupPhone = $policy->user->clean_phone;
+                    $content = '¡Membresía de mascota activada exitosamente!';
+                } else {
+                    $result = $tokenService->generateSetupLink(
+                        $primaryUser,
+                        Auth::user(),
+                        PinSetupTokenService::PURPOSE_ACTIVATION
+                    );
 
-            $content = match (true) {
-                ($result['whatsapp']['ok'] ?? false) => 'Membresía activada y enlace de PIN enviado por WhatsApp.',
-                ($result['whatsapp']['attempted'] ?? false) => 'Membresía activada. No se pudo enviar WhatsApp, enlace disponible para prueba.',
-                default => 'Membresía activada. Falta configurar WhatsApp, enlace disponible para prueba.',
-            };
+                    $this->lastPinSetupUrl = $result['url'];
+                    $this->lastPinSetupName = $primaryUser->name;
+                    $this->lastPinSetupPhone = $primaryUser->clean_phone;
+
+                    $content = match (true) {
+                        ($result['whatsapp']['ok'] ?? false) => 'Membresía de mascota activada y enlace de PIN enviado al titular por WhatsApp.',
+                        ($result['whatsapp']['attempted'] ?? false) => 'Membresía de mascota activada. No se pudo enviar WhatsApp, enlace disponible para prueba.',
+                        default => 'Membresía de mascota activada. Falta configurar WhatsApp, enlace disponible para prueba.',
+                    };
+                }
+            } else {
+                $purpose = $policy->user->pin_set_at
+                    ? PinSetupTokenService::PURPOSE_RESET
+                    : PinSetupTokenService::PURPOSE_ACTIVATION;
+
+                $result = $tokenService->generateSetupLink($policy->user, Auth::user(), $purpose);
+
+                $this->lastPinSetupUrl = $result['url'];
+                $this->lastPinSetupName = $policy->user->name;
+                $this->lastPinSetupPhone = $policy->user->clean_phone;
+
+                $content = match (true) {
+                    ($result['whatsapp']['ok'] ?? false) => 'Membresía activada y enlace de PIN enviado por WhatsApp.',
+                    ($result['whatsapp']['attempted'] ?? false) => 'Membresía activada. No se pudo enviar WhatsApp, enlace disponible para prueba.',
+                    default => 'Membresía activada. Falta configurar WhatsApp, enlace disponible para prueba.',
+                };
+            }
         }
         else
         {
@@ -329,7 +371,9 @@ class PoliciesPage extends Component
 
     public function selectType(string $type): void
     {
-        $this->policyType = $type;
+        $this->policyType = in_array(strtolower($type), ['pet', 'pets'], true)
+            ? 'Pet'
+            : $type;
     }
 
     public function resetForm(): void

@@ -2,11 +2,14 @@
 
 namespace App\Livewire\Plans;
 
+use App\Enums\ServiceCategory;
+use App\Models\Plan;
 use App\Models\PlanBenefit;
 use App\Models\Coupon;
-use App\Models\DoctorService;
 use App\Models\Policy;
 use App\Models\PolicyService;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Validation\ValidationException;
 use Livewire\Component;
 use Livewire\Attributes\On;
 
@@ -28,7 +31,7 @@ class PlanBenefitsModal extends Component
 
     public function mount()
     {
-        $this->availableCoupons = Coupon::with(['service'])->get();
+        $this->availableCoupons = [];
     }
 
     #[On('editBenefits')]
@@ -36,6 +39,7 @@ class PlanBenefitsModal extends Component
     {
         $this->planId = $planId;
         $this->selectedBenefitId = null;
+        $this->resetValidation();
 
         $this->loadBenefitsAvailable();
 
@@ -44,30 +48,43 @@ class PlanBenefitsModal extends Component
 
     public function addBenefit()
     {
-        if (!$this->selectedBenefitId) {
+        if (! $this->selectedBenefitId || ! $this->planId) {
             return;
         }
 
-        $data = [
-            'plan_id' => $this->planId,
-            'coupon_id' =>$this->selectedBenefitId,
-        ];
+        $plan = Plan::findOrFail($this->planId);
+        $allowedCategory = $plan->allowedServiceCategory();
 
-        PlanBenefit::create($data);
+        $coupon = $this->eligibleCouponsQuery($allowedCategory)
+            ->whereKey($this->selectedBenefitId)
+            ->first();
+
+        if (! $coupon) {
+            throw ValidationException::withMessages([
+                'selectedBenefitId' => 'El cupón seleccionado no corresponde al tipo de membresía del plan.',
+            ]);
+        }
+
+        PlanBenefit::firstOrCreate([
+            'plan_id' => $this->planId,
+            'coupon_id' => $coupon->id,
+        ]);
 
         $currPolicies = Policy::where([
             ['plan_id', $this->planId], 
             ['status', 'Active']
         ])->get();
         foreach ($currPolicies as $policy) {
-            PolicyService::create([
+            PolicyService::firstOrCreate([
                 'policy_id' => $policy->id,
-                'coupon_id' => $this->selectedBenefitId,
-                'included'  => 1
+                'coupon_id' => $coupon->id,
+            ], [
+                'included' => 1,
             ]);
         }
 
         $this->selectedBenefitId = null;
+        $this->resetValidation();
         $this->loadBenefitsAvailable();
     }
 
@@ -116,7 +133,16 @@ class PlanBenefitsModal extends Component
 
     private function loadBenefitsAvailable()
     {
-        if (!$this->planId) return;
+        $plan = $this->planId ? Plan::find($this->planId) : null;
+
+        if (! $plan) {
+            $this->benefits = [];
+            $this->availableCoupons = [];
+            $this->events = [];
+            return;
+        }
+
+        $allowedCategory = $plan->allowedServiceCategory();
 
         $this->benefits = PlanBenefit::with(['coupon.service'])
             ->where('plan_id', $this->planId)
@@ -124,13 +150,25 @@ class PlanBenefitsModal extends Component
             ->get()
             ->values();
 
-        $this->availableCoupons = Coupon::with(['service'])
+        $this->availableCoupons = $this->eligibleCouponsQuery($allowedCategory)
             ->whereDoesntHave('planBenefits', fn ($query) =>
                 $query->where('plan_id', $this->planId)
             )
             ->get();
 
         $this->initializeValues();
+    }
+
+    private function eligibleCouponsQuery(ServiceCategory $category): Builder
+    {
+        return Coupon::query()
+            ->with(['service', 'services'])
+            ->where(function (Builder $query) use ($category) {
+                $query->whereHas('service', fn (Builder $sq) => $sq->where('category', $category->value))
+                    ->orWhereHas('services', fn (Builder $sq) => $sq->where('services.category', $category->value));
+            })
+            ->whereDoesntHave('service', fn (Builder $sq) => $sq->where('category', '!=', $category->value))
+            ->whereDoesntHave('services', fn (Builder $sq) => $sq->where('services.category', '!=', $category->value));
     }
 
     private function initializeValues(): void

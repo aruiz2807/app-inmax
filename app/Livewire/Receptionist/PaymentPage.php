@@ -102,7 +102,7 @@ class PaymentPage extends Component
 
         // Los proveedores generan estudios cuyos resultados pueden subirse despues; los doctores no.
         $this->requiresResultsConfirmation = ($this->canManageServices || $this->canCapturePrices)
-            && $this->appointment->doctor?->type === DoctorType::Provider;
+            && ($this->appointment->doctor?->type?->isProviderLike() ?? false);
 
         if ($this->canManageServices || $this->canCapturePrices) {
             foreach ($this->appointment->services as $service) {

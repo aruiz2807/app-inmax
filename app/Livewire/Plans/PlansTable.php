@@ -49,7 +49,7 @@ final class PlansTable extends PowerGridComponent
             ->add('name')
             ->add('price')
             ->add('type')
-            ->add('type_formatted', fn ($model) => $model->type === 'Group' ? 'Colectiva' : 'Individual')
+            ->add('type_formatted', fn ($model) => \App\Enums\PlanType::tryFrom((string) $model->type)?->label() ?? $model->type)
             ->add('status')
             ->add('status_toggle', fn ($model) => $model->status === 'Active')
             ->add('created_at')

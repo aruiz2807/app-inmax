@@ -2,10 +2,12 @@
 
 namespace App\Livewire\Plans;
 
+use App\Models\Plan;
 use App\Models\PlanCoverage;
 use App\Models\Service;
 use App\Models\Policy;
 use App\Models\PolicyService;
+use Illuminate\Validation\ValidationException;
 use Livewire\Component;
 use Livewire\Attributes\On;
 
@@ -25,7 +27,7 @@ class PlanCoverageModal extends Component
 
     public function mount()
     {
-        $this->services = Service::query()->where('status', 'Active')->get();
+        $this->services = [];
     }
 
     #[On('editCoverage')]
@@ -33,6 +35,7 @@ class PlanCoverageModal extends Component
     {
         $this->planId = $planId;
         $this->serviceId = null;
+        $this->resetValidation();
 
         $this->loadCoverageAndServices();
 
@@ -41,13 +44,28 @@ class PlanCoverageModal extends Component
 
     public function addCoverage()
     {
-        if (!$this->serviceId) {
+        if (! $this->serviceId || ! $this->planId) {
             return;
         }
 
-        PlanCoverage::create([
+        $plan = Plan::findOrFail($this->planId);
+        $allowedCategory = $plan->allowedServiceCategory();
+
+        $service = Service::query()
+            ->whereKey($this->serviceId)
+            ->where('status', 'Active')
+            ->forCategory($allowedCategory)
+            ->first();
+
+        if (! $service) {
+            throw ValidationException::withMessages([
+                'serviceId' => 'El servicio seleccionado no corresponde al tipo de membresía del plan.',
+            ]);
+        }
+
+        PlanCoverage::firstOrCreate([
             'plan_id' => $this->planId,
-            'service_id' => $this->serviceId,
+            'service_id' => $service->id,
         ]);
 
         $currPolicies = Policy::where([
@@ -55,13 +73,16 @@ class PlanCoverageModal extends Component
             ['status', 'Active']
         ])->get();
         foreach ($currPolicies as $policy) {
-            PolicyService::create([
+            PolicyService::firstOrCreate([
                 'policy_id' => $policy->id,
-                'service_id' => $this->serviceId,
-                'included'  => 1
+                'service_id' => $service->id,
+            ], [
+                'included' => 1,
             ]);
         }
 
+        $this->serviceId = null;
+        $this->resetValidation();
         $this->loadCoverageAndServices();
     }
 
@@ -118,12 +139,24 @@ class PlanCoverageModal extends Component
 
     private function loadCoverageAndServices()
     {
-        $this->coverage = PlanCoverage::with('service:id,name,type')
+        $plan = $this->planId ? Plan::find($this->planId) : null;
+
+        if (! $plan) {
+            $this->coverage = [];
+            $this->services = [];
+            $this->values = [];
+            return;
+        }
+
+        $allowedCategory = $plan->allowedServiceCategory();
+
+        $this->coverage = PlanCoverage::with('service:id,name,type,category')
             ->where('plan_id', $this->planId)
             ->get();
 
         $this->services = Service::query()
             ->where('status', 'Active')
+            ->forCategory($allowedCategory)
             ->whereDoesntHave('coverage', fn ($query) =>
                 $query->where('plan_id', $this->planId)
             )

@@ -72,7 +72,7 @@
             </a>
         @endpermission
 
-        @if ($user->doctor->specialty_id != $paramGMSpeciality->value || $user->doctor->type === \App\Enums\DoctorType::Provider)
+        @if ($user->doctor->specialty_id != $paramGMSpeciality->value || $user->doctor->type->isProviderLike())
             <a href="{{ route('doctor.requests') }}" class="inline-flex items-center rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 transition">
                 Ver solicitudes
             </a>

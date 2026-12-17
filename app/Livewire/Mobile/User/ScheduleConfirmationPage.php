@@ -23,7 +23,8 @@ class ScheduleConfirmationPage extends Component
 
         abort_unless($appointmentId, 404);
 
-        $this->appointment = Appointment::where('id', $appointmentId)
+        $this->appointment = Appointment::with(['user', 'office', 'doctor.user', 'services.service'])
+            ->where('id', $appointmentId)
             ->where('user_id', Auth::user()->id)
             ->firstOrFail();
 

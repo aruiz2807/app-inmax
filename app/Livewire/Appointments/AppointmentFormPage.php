@@ -2,6 +2,7 @@
 
 namespace App\Livewire\Appointments;
 
+use App\Enums\DoctorType;
 use App\Models\Appointment;
 use App\Models\AppointmentService;
 use App\Models\Doctor;
@@ -64,7 +65,29 @@ class AppointmentFormPage extends Component
 
     public function updatedSelectedUser($value)
     {
-        $this->user = User::find($value);
+        $this->user = User::with('policy')->find($value);
+        $isPetUser = $this->user?->policy?->type === 'Pet';
+
+        $this->doctors = Doctor::where('status', 'Active')
+            ->when(
+                $isPetUser,
+                fn ($query) => $query->where('type', DoctorType::Pet->value),
+                fn ($query) => $query->where('type', '!=', DoctorType::Pet->value)
+            )
+            ->get();
+
+        if ($this->selectedDoctor && ! $this->doctors->contains('id', (int) $this->selectedDoctor)) {
+            $this->selectedDoctor = null;
+            $this->doctor = null;
+            $this->selectedServices = [];
+            $this->offices = collect();
+            $this->selectedOffice = null;
+        }
+
+        $availableIds = collect($this->availableHours)->pluck('id')->all();
+        if (! in_array($this->selectedTime, $availableIds, true)) {
+            $this->selectedTime = $availableIds[0] ?? null;
+        }
     }
 
     public function updatedSelectedDoctor($value)
@@ -382,8 +405,11 @@ class AppointmentFormPage extends Component
         }
 
         $doctor = Doctor::find($this->selectedDoctor);
+        $isPetAppointment = ($this->user?->is_pet ?? false) || $doctor?->type === DoctorType::Pet;
         $usedSlots = [];
-        $endHour = 22; // 10 PM
+        $minHour = $isPetAppointment ? 9 : 7;
+        $endHour = $isPetAppointment ? 18 : 22;
+        $slotMinutes = $isPetAppointment ? 60 : 30;
 
         // Fetch Medico General specialty
         $paramSpecialty = Parameter::where('type', 'MG')->where('key', 'Especialidad')->first();
@@ -391,22 +417,22 @@ class AppointmentFormPage extends Component
         $isSaturday = Carbon::parse($this->selectedDate)->isSaturday();
 
         if (Carbon::parse($this->selectedDate)->isToday()) {
-            $startHour = now()->addHours(2)->hour;
+            $startHour = max($minHour, now()->addHours(2)->hour);
         }
         else {
-            $startHour = 7;
+            $startHour = $minHour;
         }
 
         $slots = [];
 
-        if ($startHour >= 7 && $startHour <= 22) {
+        if ($startHour >= $minHour && $startHour <= $endHour) {
             $startTime = Carbon::createFromTime($startHour, 0);
             $endTime = Carbon::createFromTime($endHour, 0);
 
             while ($startTime <= $endTime) {
                 $slots[] = $startTime->format('h:i A');
 
-                $startTime->addMinutes(30);
+                $startTime->addMinutes($slotMinutes);
             }
         }
 

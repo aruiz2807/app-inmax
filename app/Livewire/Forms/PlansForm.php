@@ -2,7 +2,10 @@
 
 namespace App\Livewire\Forms;
 
+use App\Enums\PlanType;
 use App\Models\Plan;
+use Illuminate\Validation\Rules\Enum;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Validate;
 use Livewire\Form;
 
@@ -16,6 +19,13 @@ class PlansForm extends Form
 
     #[Validate('required')]
     public $price = '';
+
+    protected function rules(): array
+    {
+        return [
+            'type' => ['required', new Enum(PlanType::class)],
+        ];
+    }
 
     /**
     * Store the service in the DB.
@@ -49,7 +59,15 @@ class PlansForm extends Form
     {
         $this->validate();
 
-        $plan = Plan::find($planId);
+        $plan = Plan::findOrFail($planId);
+        $newPlanType = PlanType::from((string) $this->type);
+
+        if ($plan->allowedServiceCategory() !== $newPlanType->allowedServiceCategory()
+            && ($plan->coverage()->exists() || $plan->benefits()->exists() || $plan->policies()->exists())) {
+            throw ValidationException::withMessages([
+                'form.type' => 'No se puede cambiar el tipo de plan mientras tenga servicios, beneficios o membresías asociadas.',
+            ]);
+        }
 
         $plan->update([
             'name' => $this->name,

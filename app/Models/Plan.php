@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Enums\PlanType;
+use App\Enums\ServiceCategory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
@@ -46,5 +48,26 @@ class Plan extends Model
     public function benefits(): HasMany
     {
         return $this->hasMany(PlanBenefit::class);
+    }
+
+    /**
+     * Each plan may have one or many plan coverages.
+     */
+    public function coverage(): HasMany
+    {
+        return $this->hasMany(PlanCoverage::class);
+    }
+
+    /**
+     * Policies subscribed to this plan.
+     */
+    public function policies(): HasMany
+    {
+        return $this->hasMany(Policy::class);
+    }
+
+    public function allowedServiceCategory(): ServiceCategory
+    {
+        return (PlanType::tryFrom((string) $this->type) ?? PlanType::Individual)->allowedServiceCategory();
     }
 }

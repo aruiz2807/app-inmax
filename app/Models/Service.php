@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Enums\ServiceCategory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasManyThrough;
@@ -48,9 +50,25 @@ class Service extends Model
     protected $fillable = [
         'name',
         'type',
+        'category',
         'cost',
         'price',
     ];
+
+    protected $attributes = [
+        'category' => 'Standard',
+    ];
+
+    protected $casts = [
+        'category' => ServiceCategory::class,
+    ];
+
+    public function scopeForCategory(Builder $query, ServiceCategory|string $category): Builder
+    {
+        $value = $category instanceof ServiceCategory ? $category->value : $category;
+
+        return $query->where('category', $value);
+    }
 
     /**
      * Each service can have many doctor services.

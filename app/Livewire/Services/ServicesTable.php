@@ -49,6 +49,10 @@ final class ServicesTable extends PowerGridComponent
             ->add('code')
             ->add('type')
             ->add('type_formatted', fn ($model) => $model->type === 'Event' ? 'Evento' : 'Importe')
+            ->add('category')
+            ->add('category_formatted', fn ($model) => $model->category instanceof \App\Enums\ServiceCategory
+                ? $model->category->label()
+                : (\App\Enums\ServiceCategory::tryFrom((string) $model->category)?->label() ?? 'Estándar'))
             ->add('status')
             ->add('status_toggle', fn ($model) => $model->status === 'Active')
             ->add('created_at')
@@ -71,6 +75,9 @@ final class ServicesTable extends PowerGridComponent
                 ->searchable(),
 
             Column::make('Tipo', 'type_formatted', 'type')
+                ->sortable(),
+
+            Column::make('Clasificación', 'category_formatted', 'category')
                 ->sortable(),
 
             Column::make('Estatus', 'status_toggle', 'status')

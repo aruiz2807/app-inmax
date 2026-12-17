@@ -2,9 +2,12 @@
 
 namespace App\Livewire\Forms;
 
+use App\Enums\ServiceCategory;
 use App\Models\Coupon;
+use App\Models\Service;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Validate;
 use Livewire\Form;
 
@@ -121,6 +124,20 @@ class CouponsForm extends Form
             'services.*' => 'required|integer|distinct|exists:services,id',
             'service' => $this->type === 'Amount' ? 'nullable' : 'required|integer|exists:services,id',
         ]);
+
+        if ($this->type === 'Amount' && count($this->services) > 1) {
+            $categories = Service::query()
+                ->whereIn('id', $this->services)
+                ->get()
+                ->map(fn (Service $s) => $s->getRawOriginal('category') ?? ServiceCategory::Standard->value)
+                ->unique();
+
+            if ($categories->count() > 1) {
+                throw ValidationException::withMessages([
+                    'form.services' => 'Un cupón no puede combinar servicios estándar y de mascotas.',
+                ]);
+            }
+        }
     }
 
     private function normalizeFieldsForType(): void

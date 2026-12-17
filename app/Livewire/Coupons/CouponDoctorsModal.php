@@ -2,6 +2,9 @@
 
 namespace App\Livewire\Coupons;
 
+use App\Enums\DoctorType;
+use App\Enums\ServiceCategory;
+use App\Models\Coupon;
 use App\Models\Doctor;
 use App\Models\CouponDoctor;
 use Livewire\Component;
@@ -22,7 +25,7 @@ class CouponDoctorsModal extends Component
 
     public function mount()
     {
-        $this->doctors = Doctor::query()->where('status', 'Active')->get();
+        $this->doctors = [];
     }
 
     #[On('editDoctors')]
@@ -73,12 +76,23 @@ class CouponDoctorsModal extends Component
 
     private function loadCouponDoctors()
     {
+        $coupon = $this->couponId ? Coupon::with(['service', 'services'])->find($this->couponId) : null;
+
         $this->couponDoctors = CouponDoctor::with('doctor:id,type,user_id','doctor.user:id,name')
             ->where('coupon_id', $this->couponId)
             ->get();
 
+        $couponCategory = $coupon?->service?->category
+            ?? $coupon?->services->first()?->category
+            ?? ServiceCategory::Standard;
+
         $this->doctors = Doctor::query()
             ->where('status', 'Active')
+            ->when(
+                $couponCategory === ServiceCategory::Pet,
+                fn ($query) => $query->where('type', DoctorType::Pet->value),
+                fn ($query) => $query->where('type', '!=', DoctorType::Pet->value)
+            )
             ->whereDoesntHave('couponDoctors', fn ($query) =>
                 $query->where('coupon_id', $this->couponId)
             )

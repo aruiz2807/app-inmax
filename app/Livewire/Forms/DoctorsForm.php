@@ -6,6 +6,7 @@ use App\Enums\DoctorType;
 use App\Models\User;
 use App\Models\Doctor;
 use Illuminate\Validation\Rules\Enum;
+use Illuminate\Validation\ValidationException;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Validate;
@@ -86,9 +87,9 @@ class DoctorsForm extends Form
             'specialty_id' => $this->specialty,
             'type' => $this->type,
             'business_name' => $this->business_name,
-            'license' => $this->license,
+            'license' => $this->license ?? '',
             'contact_phone' => $this->contact_phone,
-            'university' => $this->university,
+            'university' => $this->university ?? '',
             'address' => $this->address,
             'maps_url' => $this->maps_url,
             'discount' => $this->discount,
@@ -113,10 +114,18 @@ class DoctorsForm extends Form
             'password' => Hash::make($input['phone']),
         ]);
 
-        DB::table('permission_user')->insert([
-            ['permission_id' => 26, 'user_id' => $user->id],
-            ['permission_id' => 27, 'user_id' => $user->id],
-        ]);
+        $defaultPermissionIds = DB::table('permissions')
+            ->whereIn('id', [26, 27])
+            ->pluck('id');
+
+        if ($defaultPermissionIds->isNotEmpty()) {
+            DB::table('permission_user')->insert(
+                $defaultPermissionIds->map(fn ($permissionId) => [
+                    'permission_id' => $permissionId,
+                    'user_id' => $user->id,
+                ])->all()
+            );
+        }
         
         return $user;
     }
@@ -126,7 +135,7 @@ class DoctorsForm extends Form
     */
     public function set(Doctor $doctor)
     {
-        $this->type = $doctor->type;
+        $this->type = $doctor->type instanceof DoctorType ? $doctor->type->value : $doctor->type;
         $this->name = $doctor->user->name;
         $this->business_name = $doctor->business_name;
         $this->email = $doctor->user->contact_email ?? $doctor->user->email;
@@ -146,24 +155,35 @@ class DoctorsForm extends Form
     */
     public function update($doctorId)
     {
-        //$this->validate();
+        $doctor = Doctor::findOrFail($doctorId);
+        $newType = DoctorType::tryFrom((string) $this->type);
 
-        $doctor = Doctor::find($doctorId);
-        $user = User::find($doctor->user_id);
+        if (! $newType) {
+            throw ValidationException::withMessages([
+                'form.type' => 'Seleccione un tipo de proveedor válido.',
+            ]);
+        }
+
+        if ($doctor->type->allowedServiceCategory() !== $newType->allowedServiceCategory()
+            && $doctor->doctorServices()->exists()) {
+            throw ValidationException::withMessages([
+                'form.type' => 'No se puede cambiar el tipo de proveedor mientras tenga servicios asignados de otra clasificación.',
+            ]);
+        }
+
+        $user = User::findOrFail($doctor->user_id);
 
         $user->update([
             'name' => $this->name,
-            //'email' => $this->email,
-            //'phone' => $this->phone,
         ]);
 
         $doctor->update([
-            'type' => $this->type,
+            'type' => $newType->value,
             'business_name' => $this->business_name,
             'specialty_id' => $this->specialty,
-            'license' => $this->license,
+            'license' => $this->license ?? '',
             'contact_phone' => $this->contact_phone,
-            'university' => $this->university,
+            'university' => $this->university ?? '',
             'address' => $this->address,
             'maps_url' => $this->maps_url,
             'discount' => $this->discount,

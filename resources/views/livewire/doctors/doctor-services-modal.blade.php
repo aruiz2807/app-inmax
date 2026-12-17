@@ -23,6 +23,7 @@
                         </x-ui.select.option>
                     @endforeach
                 </x-ui.select>
+                <x-ui.error name="serviceId" />
             </x-ui.field>
 
             <x-ui.button wire:click="addService" icon="arrow-down-tray" variant="primary" color="teal">

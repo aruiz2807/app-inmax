@@ -43,8 +43,16 @@ class PolicyStatusPage extends Component
             ->selectRaw('SUM(included) as total_included, SUM(used) as total_used, SUM(extra) as total_extra')
             ->first();
 
-        $this->policy_type = $user->policy->type === 'Individual' ? 'Individual' : 'Colectiva';
-        $this->icon = $user->policy->type === 'Individual' ? 'user' : 'user-group';
+        $this->policy_type = match ($user->policy->type) {
+            'Individual' => 'Individual',
+            'Pet' => 'Mascotas',
+            default => 'Colectiva',
+        };
+        $this->icon = match ($user->policy->type) {
+            'Individual' => 'user',
+            'Pet' => 'heart',
+            default => 'user-group',
+        };
         $this->total_included = $sum->total_included ?? 0;
         $this->total_used = $sum->total_used ?? 0;
         $this->total_extra = $sum->total_extra ?? 0;

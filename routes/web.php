@@ -271,6 +271,8 @@ Route::middleware([
         Route::get('/rating-confirmation', RatingConfirmationPage::class)->name('user.rating-confirmation');
 
         Route::get('/my-profile', ProfilePage::class)->name('user.my-profile');
+        Route::get('/profiles', [ProfileSelectionController::class, 'authenticatedIndex'])->name('user.profiles');
+        Route::get('/profiles/{id}', [ProfileSelectionController::class, 'authenticatedSelect'])->name('user.profiles.select');
     });
 
     Route::prefix('doctor')->middleware('profile:Doctor,Admin')->group(function () {

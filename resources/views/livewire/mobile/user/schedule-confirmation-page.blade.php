@@ -36,17 +36,40 @@
 
                 <x-ui.separator />
 
-                <div class="grid grid-cols-[6rem_auto] justify-stretch p-4">
-                    <x-ui.text>Consultorio : </x-ui.text>
-                    <x-ui.text class="font-semibold">{{ $appointment->office->name }}</x-ui.text>
-                </div>
+                @if($appointment->doctor)
+                    <div class="grid grid-cols-[6rem_auto] justify-stretch p-4">
+                        <x-ui.text>{{ $appointment->user->is_pet ? 'Veterinario :' : 'Médico :' }} </x-ui.text>
+                        <x-ui.text class="font-semibold">{{ $appointment->doctor->user->name }}</x-ui.text>
+                    </div>
 
-                <x-ui.separator />
+                    @if($appointment->services->isNotEmpty())
+                        <x-ui.separator />
 
-                <div class="grid grid-cols-[6rem_auto] justify-stretch p-4">
-                    <x-ui.text>Ubicación : </x-ui.text>
-                    <x-ui.text class="font-semibold">{{ $appointment->office->address }}</x-ui.text>
-                </div>
+                        <div class="grid grid-cols-[6rem_auto] justify-stretch p-4">
+                            <x-ui.text>Servicios : </x-ui.text>
+                            <x-ui.text class="font-semibold">{{ $appointment->services->pluck('name')->filter()->implode(', ') }}</x-ui.text>
+                        </div>
+                    @endif
+
+                    <x-ui.separator />
+
+                    <div class="grid grid-cols-[6rem_auto] justify-stretch p-4">
+                        <x-ui.text>Ubicación : </x-ui.text>
+                        <x-ui.text class="font-semibold">{{ $appointment->doctor->address }}</x-ui.text>
+                    </div>
+                @elseif($appointment->office)
+                    <div class="grid grid-cols-[6rem_auto] justify-stretch p-4">
+                        <x-ui.text>Consultorio : </x-ui.text>
+                        <x-ui.text class="font-semibold">{{ $appointment->office->name }}</x-ui.text>
+                    </div>
+
+                    <x-ui.separator />
+
+                    <div class="grid grid-cols-[6rem_auto] justify-stretch p-4">
+                        <x-ui.text>Ubicación : </x-ui.text>
+                        <x-ui.text class="font-semibold">{{ $appointment->office->address }}</x-ui.text>
+                    </div>
+                @endif
             </a>
 
             <div class="flex justify-center mt-4">

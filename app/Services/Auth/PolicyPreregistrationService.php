@@ -417,6 +417,7 @@ class PolicyPreregistrationService
 
         $plan = Plan::query()
             ->whereKey($planId)
+            ->where('type', 'Individual')
             ->where('status', 'Active')
             ->first();
 
@@ -438,6 +439,7 @@ class PolicyPreregistrationService
 
         $plan = Plan::query()
             ->whereKey($planId)
+            ->where('type', 'Group')
             ->where('status', 'Active')
             ->first();
 

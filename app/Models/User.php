@@ -117,6 +117,7 @@ class User extends Authenticatable
         'birth_date',
         'curp',
         'passport',
+        'pet_race',
         'company_id',
         'profile_photo_path',
     ];
@@ -181,6 +182,10 @@ class User extends Authenticatable
         {
             return Storage::disk('public')->url($this->profile_photo_path);
         }
+        else if ($this->is_pet)
+        {
+            return '/img/pets.png';
+        }
         else if ($this->profile === 'User')
         {
             return '/img/user.png';
@@ -200,12 +205,54 @@ class User extends Authenticatable
     }
 
     /**
-     * Check if this user is a dependent.
+     * Check if this user profile represents a pet membership.
+     */
+    public function getIsPetAttribute(): bool
+    {
+        if (filled($this->pet_race)) {
+            return true;
+        }
+
+        if ($this->relationLoaded('policy')) {
+            return $this->policy?->type === 'Pet';
+        }
+
+        return $this->policy()->where('type', 'Pet')->exists();
+    }
+
+    /**
+     * Check if this user is a human dependent.
      */
     public function getIsDependentAttribute(): bool
     {
+        if ($this->is_pet) {
+            return false;
+        }
+
         $parts = explode('-', $this->phone);
         return isset($parts[1]) && $parts[1] !== '01' && $parts[1] !== '00';
+    }
+
+    /**
+     * Retrieve all profiles (titular, dependents, and pets) sharing this user's base phone or root policy.
+     */
+    public function familyProfiles()
+    {
+        $basePhone = $this->clean_phone;
+        $rootPolicyId = $this->policy?->parent_policy_id ?? $this->policy?->id;
+
+        return static::query()
+            ->with('policy')
+            ->where(function ($query) use ($basePhone, $rootPolicyId) {
+                $query->where('phone', $basePhone)
+                    ->orWhere('phone', 'like', $basePhone . '-%');
+
+                if ($rootPolicyId) {
+                    $query->orWhereHas('policy', fn ($pq) => $pq->where('id', $rootPolicyId)->orWhere('parent_policy_id', $rootPolicyId));
+                }
+            })
+            ->orderBy('id')
+            ->get();
     }
 
     /**

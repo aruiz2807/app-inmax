@@ -35,6 +35,12 @@
                     {{ __('app.profile') }}
                 </x-dropdown-link>
 
+                @if(auth()->user()->familyProfiles()->count() > 1)
+                    <x-dropdown-link href="{{ route('user.profiles') }}">
+                        Cambiar perfil
+                    </x-dropdown-link>
+                @endif
+
                 <div class="col-span-full border-t border-neutral-200"></div>
 
                 <!-- Authentication -->
@@ -161,23 +167,25 @@
                 <span class="text-lg font-bold text-gray-800">Programar consulta</span>
             </a>
 
-            <a href="{{ route('user.ambulance') }}" class="flex items-center p-4 bg-[#FDECEE] rounded-2xl shadow-sm hover:shadow-md transition-shadow border border-white/50">
-                <div class="p-3 bg-[#EA4F58] rounded-xl text-white mr-4">
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M8 3h8v5h5v8h-5v5H8v-5H3V8h5V3z" />
-                    </svg>
-                </div>
-                <span class="text-lg font-bold text-gray-800">Solicitar ambulancia</span>
-            </a>
+            @if(!auth()->user()->is_pet)
+                <a href="{{ route('user.ambulance') }}" class="flex items-center p-4 bg-[#FDECEE] rounded-2xl shadow-sm hover:shadow-md transition-shadow border border-white/50">
+                    <div class="p-3 bg-[#EA4F58] rounded-xl text-white mr-4">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M8 3h8v5h5v8h-5v5H8v-5H3V8h5V3z" />
+                        </svg>
+                    </div>
+                    <span class="text-lg font-bold text-gray-800">Solicitar ambulancia</span>
+                </a>
 
-            <a href="{{ route('user.history') }}" class="flex items-center p-4 bg-[#E3F2FD] rounded-2xl shadow-sm hover:shadow-md transition-shadow border border-white/50">
-                <div class="p-3 bg-[#2D4356] rounded-xl text-white mr-4">
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                    </svg>
-                </div>
-                <span class="text-lg font-bold text-gray-800">Mis consultas y servicios</span>
-            </a>
+                <a href="{{ route('user.history') }}" class="flex items-center p-4 bg-[#E3F2FD] rounded-2xl shadow-sm hover:shadow-md transition-shadow border border-white/50">
+                    <div class="p-3 bg-[#2D4356] rounded-xl text-white mr-4">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                        </svg>
+                    </div>
+                    <span class="text-lg font-bold text-gray-800">Mis consultas y servicios</span>
+                </a>
+            @endif
 
             <a href="{{ route('user.record') }}" class="flex items-center p-4 bg-[#FEEBED] rounded-2xl shadow-sm hover:shadow-md transition-shadow border border-white/50">
                 <div class="p-3 bg-[#F58A71] rounded-xl text-white mr-4">
@@ -197,14 +205,16 @@
                 <span class="text-lg font-bold text-gray-800 flex-1">Mi uso de membresía</span>
             </a>
 
-            <a href="{{ $whatsappUrl ?? '#' }}" target="_blank" rel="noopener noreferrer" class="flex items-center p-4 bg-[#E0F7F4] rounded-2xl shadow-sm hover:shadow-md transition-shadow border border-white/50 group">
-                <div class="p-3 bg-[#4CAF7D] rounded-xl text-white mr-4">
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                        <path d="M13.601 2.326A7.854 7.854 0 0 0 8.132 0C3.753 0 .194 3.548.193 7.926c0 1.4.366 2.768 1.057 3.965L0 16l4.162-1.088a7.94 7.94 0 0 0 3.97 1.059h.003c4.378 0 7.937-3.548 7.938-7.926a7.9 7.9 0 0 0-2.472-5.719zM8.135 14.66h-.002a6.6 6.6 0 0 1-3.36-.92l-.24-.144-2.468.646.66-2.407-.157-.248a6.6 6.6 0 0 1-1.013-3.5c.001-3.625 2.957-6.575 6.587-6.575a6.56 6.56 0 0 1 4.647 1.925 6.56 6.56 0 0 1 1.927 4.648c-.001 3.626-2.957 6.575-6.588 6.575zm3.615-4.934c-.198-.099-1.17-.578-1.352-.645-.182-.066-.315-.099-.448.1-.132.198-.513.644-.628.776-.115.132-.23.149-.429.05-.198-.1-.837-.308-1.594-.981-.589-.525-.986-1.173-1.101-1.371-.115-.198-.012-.305.087-.404.09-.089.198-.231.297-.347.099-.115.132-.198.198-.33.066-.132.033-.248-.017-.347-.05-.099-.448-1.08-.613-1.479-.161-.387-.325-.334-.448-.34a7 7 0 0 0-.38-.01c-.132 0-.347.05-.53.248-.182.198-.694.678-.694 1.653 0 .975.71 1.918.81 2.05.099.132 1.393 2.128 3.376 2.982.472.204.84.326 1.127.417.474.151.905.13 1.246.079.38-.057 1.17-.479 1.336-.942.165-.462.165-.859.116-.942-.05-.083-.182-.132-.38-.231z" />
-                    </svg>
-                </div>
-                <span class="text-lg font-bold text-gray-800 flex-1">Whatsapp</span>
-            </a>
+            @if(!auth()->user()->is_pet)
+                <a href="{{ $whatsappUrl ?? '#' }}" target="_blank" rel="noopener noreferrer" class="flex items-center p-4 bg-[#E0F7F4] rounded-2xl shadow-sm hover:shadow-md transition-shadow border border-white/50 group">
+                    <div class="p-3 bg-[#4CAF7D] rounded-xl text-white mr-4">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                            <path d="M13.601 2.326A7.854 7.854 0 0 0 8.132 0C3.753 0 .194 3.548.193 7.926c0 1.4.366 2.768 1.057 3.965L0 16l4.162-1.088a7.94 7.94 0 0 0 3.97 1.059h.003c4.378 0 7.937-3.548 7.938-7.926a7.9 7.9 0 0 0-2.472-5.719zM8.135 14.66h-.002a6.6 6.6 0 0 1-3.36-.92l-.24-.144-2.468.646.66-2.407-.157-.248a6.6 6.6 0 0 1-1.013-3.5c.001-3.625 2.957-6.575 6.587-6.575a6.56 6.56 0 0 1 4.647 1.925 6.56 6.56 0 0 1 1.927 4.648c-.001 3.626-2.957 6.575-6.588 6.575zm3.615-4.934c-.198-.099-1.17-.578-1.352-.645-.182-.066-.315-.099-.448.1-.132.198-.513.644-.628.776-.115.132-.23.149-.429.05-.198-.1-.837-.308-1.594-.981-.589-.525-.986-1.173-1.101-1.371-.115-.198-.012-.305.087-.404.09-.089.198-.231.297-.347.099-.115.132-.198.198-.33.066-.132.033-.248-.017-.347-.05-.099-.448-1.08-.613-1.479-.161-.387-.325-.334-.448-.34a7 7 0 0 0-.38-.01c-.132 0-.347.05-.53.248-.182.198-.694.678-.694 1.653 0 .975.71 1.918.81 2.05.099.132 1.393 2.128 3.376 2.982.472.204.84.326 1.127.417.474.151.905.13 1.246.079.38-.057 1.17-.479 1.336-.942.165-.462.165-.859.116-.942-.05-.083-.182-.132-.38-.231z" />
+                        </svg>
+                    </div>
+                    <span class="text-lg font-bold text-gray-800 flex-1">Whatsapp</span>
+                </a>
+            @endif
 
         </div>
     </div>

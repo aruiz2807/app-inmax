@@ -655,16 +655,19 @@ class PolicyPreregistrationsPage extends Component
     {
         $this->preregistrationPlans = Plan::query()
             ->where('status', 'Active')
+            ->where('type', 'Individual')
             ->orderBy('name')
             ->get(['id', 'name']);
 
         $this->preregistrationGroupPlans = Plan::query()
             ->where('status', 'Active')
+            ->where('type', 'Group')
             ->orderBy('name')
             ->get(['id', 'name']);
 
         $this->preregistrationFilterPlans = Plan::query()
             ->where('status', 'Active')
+            ->whereIn('type', ['Individual', 'Group'])
             ->orderBy('name')
             ->get(['id', 'name']);
 

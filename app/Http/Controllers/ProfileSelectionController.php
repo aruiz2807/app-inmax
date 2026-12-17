@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\Auth;
 class ProfileSelectionController extends Controller
 {
     /**
-     * Show the profile selection screen.
+     * Show the profile selection screen during login.
      */
     public function index(Request $request)
     {
@@ -21,9 +21,14 @@ class ProfileSelectionController extends Controller
         }
 
         // Fetch matching User models for selection
-        $users = User::whereIn('id', $profileIds)->get();
+        $users = User::with('policy')->whereIn('id', $profileIds)->orderBy('id')->get();
 
-        return view('auth.profile-selection', compact('users'));
+        return view('auth.profile-selection', [
+            'users' => $users,
+            'selectRoute' => 'login.profiles.select',
+            'backRoute' => 'login',
+            'backLabel' => 'Regresar al inicio de sesión',
+        ]);
     }
 
     /**
@@ -39,12 +44,56 @@ class ProfileSelectionController extends Controller
         }
 
         // Programmatically authenticate as the chosen user profile
-        Auth::loginUsingId($id, session('login.remember', false));
+        Auth::guard('web')->loginUsingId($id, session('login.remember', false));
 
         // Clean up session state
         session()->forget(['login.pending_profiles', 'login.remember']);
 
         // Redirect to intended route or default user home dashboard
         return redirect()->intended('/user/home');
+    }
+
+    /**
+     * Show the profile switcher for an already-authenticated user.
+     */
+    public function authenticatedIndex()
+    {
+        $users = Auth::user()->familyProfiles();
+
+        return view('auth.profile-selection', [
+            'users' => $users,
+            'selectRoute' => 'user.profiles.select',
+            'backRoute' => 'user.home',
+            'backLabel' => 'Regresar al inicio',
+        ]);
+    }
+
+    /**
+     * Switch the active session to another family or pet profile.
+     */
+    public function authenticatedSelect(Request $request, int $id)
+    {
+        $allowedIds = Auth::user()->familyProfiles()->pluck('id')->all();
+
+        if (! in_array($id, $allowedIds, true)) {
+            abort(403, 'Unauthorized profile selection.');
+        }
+
+        $targetUser = User::findOrFail($id);
+
+        $request->session()->forget(['password_hash_web', 'password_hash_sanctum']);
+
+        Auth::guard('web')->login($targetUser);
+        Auth::setUser($targetUser);
+        $request->setUserResolver(fn () => $targetUser);
+
+        if ($targetUser->getAuthPassword()) {
+            $request->session()->put([
+                'password_hash_web' => $targetUser->getAuthPassword(),
+                'password_hash_sanctum' => $targetUser->getAuthPassword(),
+            ]);
+        }
+
+        return redirect()->route('user.home');
     }
 }

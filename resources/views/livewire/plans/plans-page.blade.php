@@ -61,7 +61,13 @@
                         value="Group"
                         label="Colectiva"
                     />
+                    <x-ui.radio.item
+                        icon="heart"
+                        value="Pet"
+                        label="Mascotas"
+                    />
                 </x-ui.radio.group>
+                <x-ui.error name="form.type" />
 
             </x-ui.fieldset>
 

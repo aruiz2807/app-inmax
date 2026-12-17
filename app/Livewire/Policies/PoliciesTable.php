@@ -305,6 +305,10 @@ final class PoliciesTable extends PowerGridComponent
                     ->when(fn($model) => $model->type !== 'Group' || $model->parent_policy_id)
                     ->hide(),
 
+                Rule::button('contract')
+                    ->when(fn($model) => $model->type === 'Pet')
+                    ->hide(),
+
             ];
         }
 
@@ -324,6 +328,10 @@ final class PoliciesTable extends PowerGridComponent
 
             Rule::button('members')
                 ->when(fn($model) => $model->type !== 'Group' || $model->parent_policy_id)
+                ->hide(),
+
+            Rule::button('contract')
+                ->when(fn($model) => $model->type === 'Pet')
                 ->hide(),
 
         ];

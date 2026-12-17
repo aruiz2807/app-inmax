@@ -51,6 +51,7 @@ class GroupPolicyCapacityService
 
         $registeredChildMembers = Policy::query()
             ->where('parent_policy_id', $policy->id)
+            ->where('type', 'Member')
             ->where('status', 'Active')
             ->count();
 

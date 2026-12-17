@@ -9,6 +9,7 @@ use App\Actions\Fortify\UpdateUserProfileInformation;
 use App\Http\Responses\LoginResponse;
 use App\Models\User;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
@@ -78,8 +79,20 @@ class FortifyServiceProvider extends ServiceProvider
                 return null;
             }
 
-            // 3. Since PIN is valid, retrieve all matching profiles (with any suffix, e.g. -01, -02, etc.)
-            $profiles = User::where('phone', 'like', $basePhone . '%')->get();
+            // 3. Since PIN is valid, retrieve all matching profiles (titular, dependents, and pets)
+            $parentPolicyId = $parentUser->policy?->id;
+            $profiles = User::query()
+                ->with('policy')
+                ->where(function ($query) use ($basePhone, $parentPolicyId) {
+                    $query->where('phone', $basePhone)
+                        ->orWhere('phone', 'like', $basePhone . '-%');
+
+                    if ($parentPolicyId) {
+                        $query->orWhereHas('policy', fn ($pq) => $pq->where('parent_policy_id', $parentPolicyId));
+                    }
+                })
+                ->orderBy('id')
+                ->get();
 
             // 4. If only one profile exists, log them in directly
             if ($profiles->count() === 1) {
@@ -92,11 +105,7 @@ class FortifyServiceProvider extends ServiceProvider
                 'login.remember' => $request->boolean('remember'),
             ]);
 
-            // Save the session data explicitly before terminating execution with exit;
-            $request->session()->save();
-
-            redirect()->route('login.profiles')->send();
-            exit;
+            throw new HttpResponseException(redirect()->route('login.profiles'));
         });
 
         RateLimiter::for('login', function (Request $request) {

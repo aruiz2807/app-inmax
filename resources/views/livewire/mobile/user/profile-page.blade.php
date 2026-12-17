@@ -30,31 +30,60 @@
                     <div class="grid grid-cols-[6rem_auto] justify-stretch p-4">
                         <x-ui.text>Vigencia : </x-ui.text>
                         <x-ui.text class="font-semibold">
-                            {{$user->policy->start_date->format('d/m/Y')}} - {{$user->policy->end_date->format('d/m/Y')}}
+                            {{ $user->policy->start_date?->format('d/m/Y') ?? 'Pendiente' }} - {{ $user->policy->end_date?->format('d/m/Y') ?? 'Pendiente' }}
                         </x-ui.text>
                     </div>
 
                     <x-ui.separator />
 
-                    <div class="grid grid-cols-[6rem_auto] justify-stretch p-4">
-                        <x-ui.text>Email : </x-ui.text>
-                        <x-ui.text class="font-semibold">{{$user->email}}</x-ui.text>
-                    </div>
+                    @if($user->is_pet)
+                        <div class="grid grid-cols-[6rem_auto] justify-stretch p-4">
+                            <x-ui.text>Raza : </x-ui.text>
+                            <x-ui.text class="font-semibold">{{ $user->pet_race }}</x-ui.text>
+                        </div>
 
-                    <x-ui.separator />
+                        <x-ui.separator />
 
-                    <div class="grid grid-cols-[6rem_auto] justify-stretch p-4">
-                        <x-ui.text>Teléfono : </x-ui.text>
-                        <x-ui.text class="font-semibold">{{$user->phone}}</x-ui.text>
-                    </div>
+                        <div class="grid grid-cols-[6rem_auto] justify-stretch p-4">
+                            <x-ui.text>Titular : </x-ui.text>
+                            <x-ui.text class="font-semibold">{{ $user->policy->parentPolicy?->user?->name ?? 'N/A' }}</x-ui.text>
+                        </div>
 
-                    <x-ui.separator />
+                        <x-ui.separator />
 
-                    <div class="grid grid-cols-[6rem_auto] justify-stretch p-4">
-                        <x-ui.text>Edad : </x-ui.text>
-                        <x-ui.text class="font-semibold">{{$user->age}}</x-ui.text>
-                    </div>
+                        <div class="grid grid-cols-[6rem_auto] justify-stretch p-4">
+                            <x-ui.text>Teléfono : </x-ui.text>
+                            <x-ui.text class="font-semibold">{{ $user->clean_phone }}</x-ui.text>
+                        </div>
+                    @else
+                        <div class="grid grid-cols-[6rem_auto] justify-stretch p-4">
+                            <x-ui.text>Email : </x-ui.text>
+                            <x-ui.text class="font-semibold">{{$user->email}}</x-ui.text>
+                        </div>
+
+                        <x-ui.separator />
+
+                        <div class="grid grid-cols-[6rem_auto] justify-stretch p-4">
+                            <x-ui.text>Teléfono : </x-ui.text>
+                            <x-ui.text class="font-semibold">{{$user->phone}}</x-ui.text>
+                        </div>
+
+                        <x-ui.separator />
+
+                        <div class="grid grid-cols-[6rem_auto] justify-stretch p-4">
+                            <x-ui.text>Edad : </x-ui.text>
+                            <x-ui.text class="font-semibold">{{$user->age}}</x-ui.text>
+                        </div>
+                    @endif
                 </a>
+
+                @if($user->familyProfiles()->count() > 1)
+                    <a href="{{ route('user.profiles') }}" class="w-1/2 mt-2">
+                        <x-ui.button class="w-full" type="button" variant="outline" color="teal" icon="users">
+                            Cambiar perfil
+                        </x-ui.button>
+                    </a>
+                @endif
 
                 <x-ui.button class="w-1/2 mt-4" wire:click="help" variant="outline" color="indigo" icon="question-mark-circle">
                     Necesitas ayuda?

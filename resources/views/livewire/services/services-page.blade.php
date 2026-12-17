@@ -55,6 +55,23 @@
                     <x-ui.error name="form.price" />
                 </x-ui.field>
 
+                <x-ui.radio.group wire:model="form.category" name="category" label="Clasificación del servicio" variant="cards" direction="horizontal" class="mt-4">
+                    <x-ui.radio.item
+                        icon="user"
+                        value="Standard"
+                        label="Estándar"
+                        description="Servicios médicos y de salud para miembros titulares o dependientes"
+                        checked
+                    />
+                    <x-ui.radio.item
+                        icon="heart"
+                        value="Pet"
+                        label="Mascotas"
+                        description="Servicios veterinarios y de cuidado exclusivos para mascotas"
+                    />
+                </x-ui.radio.group>
+                <x-ui.error name="form.category" />
+
                 <x-ui.radio.group wire:model="form.type" name="type" label="Tipo de servicio" variant="cards" direction="horizontal" class="mt-4">
                     <x-ui.radio.item
                         icon="ticket"

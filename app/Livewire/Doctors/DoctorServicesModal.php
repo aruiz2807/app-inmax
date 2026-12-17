@@ -2,8 +2,10 @@
 
 namespace App\Livewire\Doctors;
 
+use App\Models\Doctor;
 use App\Models\Service;
 use App\Models\DoctorService;
+use Illuminate\Validation\ValidationException;
 use Livewire\Component;
 use Livewire\Attributes\On;
 
@@ -22,7 +24,7 @@ class DoctorServicesModal extends Component
 
     public function mount()
     {
-        $this->services = Service::query()->where('status', 'Active')->get();
+        $this->services = [];
     }
 
     #[On('editServices')]
@@ -30,6 +32,7 @@ class DoctorServicesModal extends Component
     {
         $this->doctorId = $doctorId;
         $this->serviceId = null;
+        $this->resetValidation();
 
         $this->loadDoctorServices();
 
@@ -38,16 +41,32 @@ class DoctorServicesModal extends Component
 
     public function addService()
     {
-        if (!$this->serviceId) 
-        {
+        if (! $this->serviceId || ! $this->doctorId) {
             return;
         }
 
-        DoctorService::create([
+        $doctor = Doctor::findOrFail($this->doctorId);
+        $allowedCategory = $doctor->type->allowedServiceCategory();
+
+        $service = Service::query()
+            ->whereKey($this->serviceId)
+            ->where('status', 'Active')
+            ->forCategory($allowedCategory)
+            ->first();
+
+        if (! $service) {
+            throw ValidationException::withMessages([
+                'serviceId' => 'El servicio seleccionado no corresponde al tipo de proveedor.',
+            ]);
+        }
+
+        DoctorService::firstOrCreate([
             'doctor_id' => $this->doctorId,
-            'service_id' => $this->serviceId,
+            'service_id' => $service->id,
         ]);
 
+        $this->serviceId = null;
+        $this->resetValidation();
         $this->loadDoctorServices();
     }
 
@@ -73,12 +92,23 @@ class DoctorServicesModal extends Component
 
     private function loadDoctorServices()
     {
-        $this->doctorServices = DoctorService::with('service:id,name')
+        $doctor = $this->doctorId ? Doctor::find($this->doctorId) : null;
+
+        if (! $doctor) {
+            $this->doctorServices = [];
+            $this->services = [];
+            return;
+        }
+
+        $allowedCategory = $doctor->type->allowedServiceCategory();
+
+        $this->doctorServices = DoctorService::with('service:id,name,type,category')
             ->where('doctor_id', $this->doctorId)
             ->get();
 
         $this->services = Service::query()
             ->where('status', 'Active')
+            ->forCategory($allowedCategory)
             ->whereDoesntHave('doctorServices', fn ($query) =>
                 $query->where('doctor_id', $this->doctorId)
             )

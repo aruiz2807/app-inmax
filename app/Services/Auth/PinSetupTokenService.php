@@ -144,6 +144,17 @@ class PinSetupTokenService
                 'phone_verified_at' => $user->phone_verified_at ?? $now,
             ])->save();
 
+            $basePhone = $user->clean_phone;
+            if ($user->phone === $basePhone || $user->phone === "{$basePhone}-01") {
+                User::query()
+                    ->where('id', '!=', $user->id)
+                    ->where('phone', 'like', "{$basePhone}-%")
+                    ->update([
+                        'pin' => $user->getRawOriginal('pin'),
+                        'pin_set_at' => $now,
+                    ]);
+            }
+
             UserPinSetupToken::query()
                 ->where('user_id', $user->id)
                 ->whereNull('used_at')

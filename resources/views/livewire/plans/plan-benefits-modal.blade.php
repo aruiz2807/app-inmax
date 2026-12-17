@@ -23,6 +23,7 @@
                         </x-ui.select.option>
                     @endforeach
                 </x-ui.select>
+                <x-ui.error name="selectedBenefitId" />
             </x-ui.field>
                 
             <x-ui.button wire:click="addBenefit" icon="arrow-down-tray" variant="primary" color="teal">
